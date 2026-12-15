@@ -85,8 +85,8 @@ fun HomeScreen(
         ) {
             Text(
                 text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = PureWhite)) { append("PixelGhost ") }
-                    withStyle(SpanStyle(color = NeonGreen)) { append("Prank") }
+                    withStyle(SpanStyle(color = PureWhite)) { append("Pixel ") }
+                    withStyle(SpanStyle(color = NeonGreen)) { append("Ghost") }
                 },
                 fontSize = 26.sp,
                 fontWeight = FontWeight.ExtraBold
