@@ -2,7 +2,6 @@ package com.pixelghost.prank
 
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -13,279 +12,213 @@ import kotlin.random.Random
 
 object IpsDefectRenderer {
 
-    private val sharpPaint = Paint().apply {
-        isAntiAlias = false
-        isDither = false
-        style = Paint.Style.FILL
-    }
-
-    private val burnPaint = Paint().apply {
-        isAntiAlias = true
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-
-    private val ghostPaint = Paint().apply {
-        isAntiAlias = true
-        style = Paint.Style.FILL
-    }
-
-    fun dpToPx(dp: Float, densityDpi: Int, calibrationScale: Float, previewScale: Float = 1f): Float {
-        return dp * (densityDpi / 160f) * calibrationScale * previewScale
-    }
-
     fun render(
         canvas: Canvas,
         width: Float,
         height: Float,
         effect: PrankEffectConfig,
         densityDpi: Int,
-        calibrationScale: Float,
-        nowMs: Long,
+        calibrationScale: Float = 1f,
+        nowMs: Long = System.currentTimeMillis(),
         previewScale: Float = 1f
     ) {
-        // 1. Layer Burn-In & Ghost Image (pakai saveLayer agar Eraser bekerja bersih)
-        val layerId = canvas.saveLayer(0f, 0f, width, height, null)
+        if (width <= 0f || height <= 0f) return
+        val density = (densityDpi / 160f).coerceAtLeast(1f)
+        val scale = density * calibrationScale * previewScale
 
-        // Gambar Ghost Templates (Status Bar, Keyboard, YouTube Logo)
-        effect.ghostTemplates.forEach { template ->
-            drawGhostTemplate(
+        // 1. Render Ghosting Templates (Status Bar, Nav Bar, Keyboard)
+        if (effect.ghostTemplates.isNotEmpty() && effect.ghostOpacity > 0f) {
+            drawGhostTemplates(
                 canvas = canvas,
                 width = width,
                 height = height,
-                template = template,
-                colorInt = effect.ghostColorInt,
+                templates = effect.ghostTemplates,
                 opacity = effect.ghostOpacity,
-                densityDpi = densityDpi,
-                calibrationScale = calibrationScale,
-                previewScale = previewScale
+                colorInt = effect.ghostColorInt,
+                scale = scale
             )
         }
 
-        // Gambar Burn-In Brush Strokes + Eraser
-        effect.burnInStrokes.forEach { stroke ->
-            drawBurnInStroke(
-                canvas = canvas,
-                width = width,
-                height = height,
-                stroke = stroke,
-                densityDpi = densityDpi,
-                calibrationScale = calibrationScale,
-                previewScale = previewScale
-            )
-        }
+        // 2. Render Burn-In Strokes (dengan layer terpisah agar Eraser bekerja bersih)
+        if (effect.burnInStrokes.isNotEmpty()) {
+            val layerId = canvas.saveLayer(0f, 0f, width, height, null)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeJoin = Paint.Join.ROUND
+            }
 
-        canvas.restoreToCount(layerId)
-
-        // 2. Layer Pixel & Line Defects (Tajam 100%, tanpa blur/glow)
-        effect.defects.forEach { defect ->
-            if (!shouldShowThisFrame(defect, nowMs)) return@forEach
-
-            sharpPaint.color = defect.colorInt
-            sharpPaint.alpha = (defect.opacity.coerceIn(0.1f, 1f) * 255).toInt()
-
-            val pxSize = max(1f, dpToPx(defect.sizeDp, densityDpi, calibrationScale, previewScale))
-            val cx = defect.xPercent * width
-            val cy = defect.yPercent * height
-
-            when (defect.type) {
-                DefectType.DEAD_PIXEL -> {
-                    sharpPaint.color = Color.BLACK
-                    canvas.drawRect(cx, cy, cx + pxSize, cy + pxSize, sharpPaint)
+            for (stroke in effect.burnInStrokes) {
+                if (stroke.points.isEmpty()) continue
+                val strokeWidthPx = max(2f, stroke.sizeDp * scale)
+                paint.strokeWidth = strokeWidthPx
+                paint.strokeCap = if (stroke.shape == BrushShape.SHARP_SQUARE) {
+                    Paint.Cap.SQUARE
+                } else {
+                    Paint.Cap.ROUND
                 }
 
-                DefectType.STUCK_PIXEL -> {
-                    canvas.drawRect(cx, cy, cx + pxSize, cy + pxSize, sharpPaint)
-                }
-
-                DefectType.HOT_PIXEL -> {
-                    sharpPaint.color = Color.WHITE
-                    canvas.drawRect(cx, cy, cx + pxSize, cy + pxSize, sharpPaint)
-                }
-
-                DefectType.DEAD_CLUSTER -> {
-                    sharpPaint.color = defect.colorInt
-                    val rng = Random(defect.clusterSeed)
-                    val count = 18 + rng.nextInt(25) // 18 - 42 dead pixel acak
-                    val spread = pxSize * 6.5f
-                    repeat(count) {
-                        val ox = (rng.nextFloat() - 0.5f) * spread * (0.4f + rng.nextFloat())
-                        val oy = (rng.nextFloat() - 0.5f) * spread * (0.4f + rng.nextFloat())
-                        val dotSize = max(1f, pxSize * (0.6f + rng.nextFloat() * 0.6f))
-                        canvas.drawRect(cx + ox, cy + oy, cx + ox + dotSize, cy + oy + dotSize, sharpPaint)
+                if (stroke.isEraser) {
+                    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                    paint.maskFilter = null
+                    paint.alpha = 255
+                } else {
+                    paint.xfermode = null
+                    paint.color = stroke.colorInt
+                    paint.alpha = (stroke.opacity.coerceIn(0f, 1f) * 255f).toInt()
+                    paint.maskFilter = if (stroke.shape == BrushShape.SOFT_ROUND) {
+                        BlurMaskFilter(max(2f, strokeWidthPx * 0.35f), BlurMaskFilter.Blur.NORMAL)
+                    } else {
+                        null
                     }
                 }
 
-                DefectType.VERTICAL_LINE -> {
-                    val startY = if (defect.fullLength) 0f else cy
-                    val endY = if (defect.fullLength) height else (cy + height * defect.lengthPercent).coerceAtMost(height)
-                    canvas.drawRect(cx, startY, cx + pxSize, endY, sharpPaint)
-                }
-
-                DefectType.HORIZONTAL_LINE -> {
-                    val startX = if (defect.fullLength) 0f else cx
-                    val endX = if (defect.fullLength) width else (cx + width * defect.lengthPercent).coerceAtMost(width)
-                    canvas.drawRect(startX, cy, endX, cy + pxSize, sharpPaint)
-                }
-            }
-        }
-    }
-
-    private fun shouldShowThisFrame(defect: PixelDefect, nowMs: Long): Boolean {
-        if (!defect.flickerEnabled) return true
-        val bucket = nowMs / defect.flickerSpeed.intervalMs
-        return when (defect.flickerPattern) {
-            FlickerPattern.REGULAR -> bucket % 2L == 0L
-            FlickerPattern.RANDOM -> {
-                val hash = (bucket * 1103515245L + defect.clusterSeed) and 0x7FFFFFFFL
-                (hash % 10L) > 2L
-            }
-        }
-    }
-
-    private fun drawBurnInStroke(
-        canvas: Canvas,
-        width: Float,
-        height: Float,
-        stroke: BurnInStroke,
-        densityDpi: Int,
-        calibrationScale: Float,
-        previewScale: Float
-    ) {
-        if (stroke.points.isEmpty()) return
-
-        val strokePx = max(2f, dpToPx(stroke.sizeDp * 0.5f, densityDpi, calibrationScale, previewScale))
-        burnPaint.reset()
-        burnPaint.isAntiAlias = true
-        burnPaint.style = Paint.Style.STROKE
-        burnPaint.strokeWidth = strokePx
-
-        if (stroke.isEraser) {
-            burnPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-            burnPaint.strokeCap = Paint.Cap.ROUND
-            burnPaint.strokeJoin = Paint.Join.ROUND
-        } else {
-            burnPaint.xfermode = null
-            burnPaint.color = stroke.colorInt
-            burnPaint.alpha = (stroke.opacity.coerceIn(0.05f, 0.60f) * 255).toInt()
-            if (stroke.shape == BrushShape.SOFT_ROUND) {
-                burnPaint.strokeCap = Paint.Cap.ROUND
-                burnPaint.strokeJoin = Paint.Join.ROUND
-                burnPaint.maskFilter = BlurMaskFilter(max(2f, strokePx * 0.45f), BlurMaskFilter.Blur.NORMAL)
-            } else {
-                burnPaint.strokeCap = Paint.Cap.SQUARE
-                burnPaint.strokeJoin = Paint.Join.MITER
-                burnPaint.maskFilter = null
-            }
-        }
-
-        val path = Path()
-        val first = stroke.points.first()
-        path.moveTo(first.xPercent * width, first.yPercent * height)
-        if (stroke.points.size == 1) {
-            path.lineTo(first.xPercent * width + 0.5f, first.yPercent * height + 0.5f)
-        } else {
-            for (i in 1 until stroke.points.size) {
-                val p = stroke.points[i]
-                path.lineTo(p.xPercent * width, p.yPercent * height)
-            }
-        }
-        canvas.drawPath(path, burnPaint)
-        burnPaint.maskFilter = null
-        burnPaint.xfermode = null
-    }
-
-    private fun drawGhostTemplate(
-        canvas: Canvas,
-        width: Float,
-        height: Float,
-        template: GhostTemplate,
-        colorInt: Int,
-        opacity: Float,
-        densityDpi: Int,
-        calibrationScale: Float,
-        previewScale: Float
-    ) {
-        ghostPaint.reset()
-        ghostPaint.isAntiAlias = true
-        ghostPaint.color = colorInt
-        ghostPaint.alpha = (opacity.coerceIn(0.05f, 0.60f) * 255).toInt()
-        val blurRadius = max(1.5f, dpToPx(3.5f, densityDpi, calibrationScale, previewScale))
-        ghostPaint.maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
-
-        when (template) {
-            GhostTemplate.STATUS_BAR -> {
-                val barH = height * 0.042f
-                // Jam kiri
-                ghostPaint.textSize = barH * 0.58f
-                ghostPaint.isFakeBoldText = true
-                canvas.drawText("12:30", width * 0.06f, barH * 0.72f, ghostPaint)
-                // Ikon sinyal & baterai kanan
-                val batW = width * 0.065f
-                val batH = barH * 0.38f
-                val batX = width * 0.87f
-                val batY = barH * 0.32f
-                canvas.drawRoundRect(RectF(batX, batY, batX + batW, batY + batH), 4f, 4f, ghostPaint)
-                for (i in 0..3) {
-                    val bx = width * 0.76f + i * (width * 0.018f)
-                    val bh = barH * (0.14f + i * 0.07f)
-                    canvas.drawRect(bx, batY + batH - bh, bx + width * 0.01f, batY + batH, ghostPaint)
+                if (stroke.points.size == 1) {
+                    val p = stroke.points.first()
+                    canvas.drawPoint(p.xPercent * width, p.yPercent * height, paint)
+                } else {
+                    val path = Path()
+                    val first = stroke.points.first()
+                    path.moveTo(first.xPercent * width, first.yPercent * height)
+                    for (i in 1 until stroke.points.size) {
+                        val pt = stroke.points[i]
+                        path.lineTo(pt.xPercent * width, pt.yPercent * height)
+                    }
+                    canvas.drawPath(path, paint)
                 }
             }
+            paint.xfermode = null
+            paint.maskFilter = null
+            canvas.restoreToCount(layerId)
+        }
 
-            GhostTemplate.KEYBOARD -> {
-                val kbTop = height * 0.66f
-                val kbHeight = height * 0.31f
-                val rows = listOf(10, 9, 7)
-                val rowH = kbHeight / 4.4f
-                val padX = width * 0.025f
+        // 3. Render Pixel Defects (Dead Pixel, Stuck Pixel, Lines, Cluster)
+        if (effect.defects.isNotEmpty()) {
+            val defectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+            }
 
-                rows.forEachIndexed { rowIdx, count ->
-                    val y = kbTop + rowIdx * (rowH * 1.05f)
-                    val totalW = width - padX * 2
-                    val keyW = (totalW / count) * 0.86f
-                    val gap = (totalW - keyW * count) / max(1, count - 1)
-                    val rowOffset = if (rowIdx == 1) keyW * 0.35f else if (rowIdx == 2) keyW * 0.9f else 0f
-                    for (k in 0 until count) {
-                        val x = padX + rowOffset + k * (keyW + gap * 0.85f)
-                        if (x + keyW <= width - padX) {
-                            canvas.drawRoundRect(
-                                RectF(x, y, x + keyW, y + rowH * 0.82f),
-                                8f, 8f, ghostPaint
+            for (defect in effect.defects) {
+                if (!isDefectVisibleNow(defect, nowMs)) continue
+
+                val cx = defect.xPercent * width
+                val cy = defect.yPercent * height
+                val sizePx = max(1.5f, defect.sizeDp * scale)
+
+                defectPaint.color = defect.colorInt
+                defectPaint.alpha = (defect.opacity.coerceIn(0f, 1f) * 255f).toInt()
+
+                when (defect.type) {
+                    DefectType.DEAD_PIXEL, DefectType.STUCK_PIXEL -> {
+                        val half = sizePx / 2f
+                        canvas.drawRect(cx - half, cy - half, cx + half, cy + half, defectPaint)
+                    }
+
+                    DefectType.VERTICAL_LINE -> {
+                        val halfW = max(1f, sizePx / 2f)
+                        val lineH = if (defect.fullLength) height else height * defect.lengthPercent
+                        val top = if (defect.fullLength) 0f else (cy - lineH / 2f).coerceIn(0f, height)
+                        val bottom = if (defect.fullLength) height else (cy + lineH / 2f).coerceIn(0f, height)
+                        canvas.drawRect(cx - halfW, top, cx + halfW, bottom, defectPaint)
+                    }
+
+                    DefectType.HORIZONTAL_LINE -> {
+                        val halfH = max(1f, sizePx / 2f)
+                        val lineW = if (defect.fullLength) width else width * defect.lengthPercent
+                        val left = if (defect.fullLength) 0f else (cx - lineW / 2f).coerceIn(0f, width)
+                        val right = if (defect.fullLength) width else (cx + lineW / 2f).coerceIn(0f, width)
+                        canvas.drawRect(left, cy - halfH, right, cy + halfH, defectPaint)
+                    }
+
+                    DefectType.PIXEL_CLUSTER -> {
+                        val rng = Random(defect.clusterSeed)
+                        val spread = sizePx * 2.5f
+                        val count = 18
+                        for (i in 0 until count) {
+                            val dx = (rng.nextFloat() - 0.5f) * 2f * spread
+                            val dy = (rng.nextFloat() - 0.5f) * 2f * spread
+                            val dotSize = max(1.5f, sizePx * (0.35f + rng.nextFloat() * 0.65f))
+                            canvas.drawRect(
+                                cx + dx,
+                                cy + dy,
+                                cx + dx + dotSize,
+                                cy + dy + dotSize,
+                                defectPaint
                             )
                         }
                     }
                 }
-                // Spacebar
-                val spaceY = kbTop + 3 * (rowH * 1.05f)
-                canvas.drawRoundRect(
-                    RectF(width * 0.25f, spaceY, width * 0.75f, spaceY + rowH * 0.8f),
-                    10f, 10f, ghostPaint
-                )
-            }
-
-            GhostTemplate.YOUTUBE_LOGO -> {
-                val boxW = width * 0.32f
-                val boxH = boxW * 0.7f
-                val cx = width * 0.5f
-                val cy = height * 0.35f
-                val rect = RectF(cx - boxW / 2, cy - boxH / 2, cx + boxW / 2, cy + boxH / 2)
-                canvas.drawRoundRect(rect, boxH * 0.25f, boxH * 0.25f, ghostPaint)
-
-                // Segitiga play di tengah (transparan/kontras)
-                val playPaint = Paint(ghostPaint).apply {
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-                }
-                val tri = Path().apply {
-                    moveTo(cx - boxW * 0.12f, cy - boxH * 0.22f)
-                    lineTo(cx + boxW * 0.18f, cy)
-                    lineTo(cx - boxW * 0.12f, cy + boxH * 0.22f)
-                    close()
-                }
-                canvas.drawPath(tri, playPaint)
             }
         }
-        ghostPaint.maskFilter = null
+    }
+
+    private fun isDefectVisibleNow(defect: PixelDefect, nowMs: Long): Boolean {
+        if (!defect.flickerEnabled) return true
+        val bucket = nowMs / defect.flickerSpeed.intervalMs
+        return when (defect.flickerPattern) {
+            FlickerPattern.REGULAR -> (bucket % 2L) == 0L
+            FlickerPattern.RANDOM -> Random(bucket + defect.clusterSeed).nextFloat() > 0.35f
+        }
+    }
+
+    private fun drawGhostTemplates(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        templates: Set<GhostTemplate>,
+        opacity: Float,
+        colorInt: Int,
+        scale: Float
+    ) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInt
+            alpha = (opacity.coerceIn(0f, 1f) * 255f).toInt()
+            style = Paint.Style.FILL
+            maskFilter = BlurMaskFilter(max(1.5f, 2f * scale), BlurMaskFilter.Blur.NORMAL)
+        }
+
+        if (GhostTemplate.STATUS_BAR in templates) {
+            val barH = height * 0.032f
+            val iconSize = barH * 0.45f
+            val yCenter = barH * 0.55f
+            // Simulasi ikon jam di kiri & sinyal/baterai di kanan
+            canvas.drawRoundRect(
+                RectF(width * 0.06f, yCenter - iconSize / 2f, width * 0.18f, yCenter + iconSize / 2f),
+                4f, 4f, paint
+            )
+            canvas.drawRoundRect(
+                RectF(width * 0.78f, yCenter - iconSize / 2f, width * 0.94f, yCenter + iconSize / 2f),
+                4f, 4f, paint
+            )
+        }
+
+        if (GhostTemplate.NAV_BAR in templates) {
+            val navY = height * 0.965f
+            val pillW = width * 0.32f
+            val pillH = max(4f, 4f * scale)
+            canvas.drawRoundRect(
+                RectF((width - pillW) / 2f, navY - pillH / 2f, (width + pillW) / 2f, navY + pillH / 2f),
+                pillH, pillH, paint
+            )
+        }
+
+        if (GhostTemplate.KEYBOARD in templates) {
+            val kbTop = height * 0.68f
+            val kbBottom = height * 0.93f
+            val rows = 4
+            val cols = 9
+            val rowH = (kbBottom - kbTop) / rows
+            val colW = (width * 0.92f) / cols
+            val startX = width * 0.04f
+            val pad = max(2f, 3f * scale)
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val left = startX + c * colW + pad
+                    val top = kbTop + r * rowH + pad
+                    val right = left + colW - pad * 2f
+                    val bottom = top + rowH - pad * 2f
+                    canvas.drawRoundRect(RectF(left, top, right, bottom), 6f, 6f, paint)
+                }
+            }
+        }
     }
 }
