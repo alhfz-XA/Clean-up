@@ -261,7 +261,7 @@ class PixelOverlayService : Service(), SensorEventListener {
             .build()
     }
 
-    override fun onDestroy() {
+        override fun onDestroy() {
         cancelTimers()
         unregisterShake()
         try {
@@ -276,6 +276,7 @@ class PixelOverlayService : Service(), SensorEventListener {
         }
         overlayView = null
         isOverlayShown = false
+        IpsDefectRenderer.clearCache()
         PrankStateRepository.setOverlayActive(false)
         PrankStateRepository.setWaitingTrigger(false)
         super.onDestroy()
@@ -297,9 +298,15 @@ class PixelOverlayService : Service(), SensorEventListener {
                 effect = effect,
                 densityDpi = densityDpi,
                 calibrationScale = scale,
-                nowMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis(),
+                useCache = true
             )
-            postInvalidateDelayed(80L)
+            // Hanya jadwalkan redraw jika ada efek yang berkedip
+            if (IpsDefectRenderer.hasAnimatedDefects(effect)) {
+                val minInterval = effect.defects
+                    .filter { it.flickerEnabled }
+                    .minOfOrNull { it.flickerSpeed.intervalMs } ?: 250L
+                postInvalidateDelayed(minInterval.coerceAtLeast(100L))
+            }
         }
     }
-}
