@@ -29,10 +29,11 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* Opsional: notifikasi membantu layanan overlay tetap stabil */ }
+    ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PrankStateRepository.init(this)
         enableEdgeToEdge()
         requestNotificationPermissionIfNeeded()
 
