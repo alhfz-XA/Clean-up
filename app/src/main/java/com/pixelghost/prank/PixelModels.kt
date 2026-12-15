@@ -97,6 +97,20 @@ object PresetLibrary {
             )
         ),
         PrankEffectConfig(
+            id = "green_line",
+            name = "Green Line",
+            defects = listOf(
+                PixelDefect(
+                    type = DefectType.VERTICAL_LINE,
+                    xPercent = 0.72f,
+                    yPercent = 0f,
+                    sizeDp = 1.5f,
+                    colorInt = Color.parseColor("#00FF00"),
+                    fullLength = true
+                )
+            )
+        ),
+        PrankEffectConfig(
             id = "vline_right",
             name = "Garis Vertikal Kanan",
             defects = listOf(
@@ -208,6 +222,15 @@ object PrankStateRepository {
 
     fun updateActiveEffect(effect: PrankEffectConfig) {
         _activeEffect.value = effect
+    }
+
+    // Auto-save instan saat ganti preset atau mengedit langsung
+    fun selectPresetAndAutoSave(preset: PrankEffectConfig) {
+        _activeEffect.value = preset.copy(
+            defects = preset.defects.map { it.copy(id = UUID.randomUUID().toString()) },
+            burnInStrokes = preset.burnInStrokes.toList(),
+            ghostTemplates = preset.ghostTemplates.toSet()
+        )
     }
 
     fun updateSettings(settings: PrankSettings) {
