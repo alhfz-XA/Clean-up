@@ -300,12 +300,12 @@ class PixelOverlayService : Service(), SensorEventListener {
                 nowMs = System.currentTimeMillis(),
                 useCache = true
             )
-            if (IpsDefectRenderer.hasAnimatedDefects(effect)) {
+                        if (IpsDefectRenderer.hasAnimatedDefects(effect)) {
                 val minInterval = effect.defects
-                    .filter { it.flickerEnabled }
-                    .minOfOrNull { it.flickerSpeed.intervalMs } ?: 250L
-                postInvalidateDelayed(minInterval.coerceAtLeast(100L))
+                    .map { it.effectiveBlinkIntervalMs() }
+                    .filter { it > 0L }
+                    .minOrNull() ?: 250L
+                postInvalidateDelayed(minInterval.coerceAtLeast(60L))
             }
         }
     }
-}
