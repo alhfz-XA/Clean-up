@@ -162,7 +162,7 @@ fun HomeScreen(
                 }
 
                 Text(
-                    text = if (isActive) "Tap untuk STOP PRANK" else "Tap untuk START PRANK",
+                    text = if (isActive) "Stop" else "Start",
                     color = PureWhite,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
