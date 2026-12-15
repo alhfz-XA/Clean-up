@@ -1,7 +1,5 @@
 package com.pixelghost.prank
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -9,6 +7,8 @@ import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -56,12 +56,28 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
-        enum class CustomIconShape(val label: String) {
-            CIRCLE("Lingkaran"),
-            SQUIRCLE("Tumpul"),
-            SQUARE("Kotak"),
-            HEXAGON("Hexagon")
-        }
+@Composable
+fun PixelGhostCredit(modifier: Modifier = Modifier) {
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = PureWhite, fontWeight = FontWeight.ExtraBold)) {
+                append("Pixel")
+            }
+            withStyle(SpanStyle(color = NeonGreen, fontWeight = FontWeight.ExtraBold)) {
+                append("Ghost")
+            }
+        },
+        fontSize = 22.sp,
+        modifier = modifier
+    )
+}
+
+enum class CustomIconShape(val label: String) {
+    CIRCLE("Lingkaran"),
+    SQUIRCLE("Tumpul"),
+    SQUARE("Kotak"),
+    HEXAGON("Hexagon")
+}
 
 private fun shapeForCustomIcon(shape: CustomIconShape): androidx.compose.ui.graphics.Shape {
     return when (shape) {
@@ -173,7 +189,105 @@ fun EditIconOrNameCard(
         }
     }
 }
-                Surface(
+
+@Composable
+fun HomeScreen(
+    activeEffect: PrankEffectConfig,
+    isOverlayActive: Boolean,
+    isWaitingTrigger: Boolean,
+    onTogglePrank: () -> Unit,
+    onOpenPresets: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgMain)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PixelGhostCredit()
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(BgCard)
+                    .border(1.dp, SubtleBorder, CircleShape)
+                    .clickable(onClick = onOpenSettings),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = PureWhite)
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = BgCard,
+            border = BorderStroke(1.dp, SubtleBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 26.dp, horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                val statusLabel = when {
+                    isOverlayActive -> "ACTIVE"
+                    isWaitingTrigger -> "WAITING TRIGGER"
+                    else -> "IDLE"
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isOverlayActive) NeonGreen else BgMain)
+                        .border(1.dp, if (isOverlayActive) NeonGreen else SubtleBorder, CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = statusLabel,
+                        color = if (isOverlayActive) BgMain else NeonGreen,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.4.sp
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(144.dp)
+                        .clip(CircleShape)
+                        .background(if (isOverlayActive) NeonGreen else BgMain)
+                        .border(3.dp, NeonGreen, CircleShape)
+                        .clickable(onClick = onTogglePrank),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PowerSettingsNew,
+                        contentDescription = "Toggle",
+                        tint = if (isOverlayActive) BgMain else NeonGreen,
+                        modifier = Modifier.size(64.dp)
+                    )
+                }
+
+                Text(
+                    text = if (isOverlayActive || isWaitingTrigger) "Stop" else "Start",
+                    color = PureWhite,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+
+        Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
             color = BgCard,
@@ -235,111 +349,6 @@ fun EditIconOrNameCard(
         Spacer(modifier = Modifier.weight(1f))
     }
 }
-
-@Composable
-fun PresetsScreen(
-    currentEffect: PrankEffectConfig,
-    onBack: () -> Unit,
-    onOpenStudio: () -> Unit,
-    onApplyPreset: (PrankEffectConfig) -> Unit
-) {
-    val customPresets by PrankStateRepository.customPresets.collectAsState()
-    val allPresets = remember(customPresets) { customPresets + PresetLibrary.defaultPresets }
-    var selected by remember(currentEffect.id) { mutableStateOf(currentEffect) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgMain)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(BgCard)
-                        .border(1.dp, SubtleBorder, CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(BgCard)
-                        .border(1.dp, SubtleBorder, CircleShape)
-                        .padding(horizontal = 18.dp, vertical = 10.dp)
-                ) {
-                    Text("Select Effect", color = PureWhite, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = BgCard,
-                border = BorderStroke(1.dp, SubtleBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(BgMain)
-                                .border(1.dp, NeonGreen, RoundedCornerShape(16.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Brush, contentDescription = null, tint = NeonGreen)
-                        }
-                        Column {
-                            Text("Effects Studio", color = PureWhite, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                            Text("Custom brush, save preset & full screen", color = PureWhite, fontSize = 12.sp)
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(NeonGreen)
-                            .clickable {
-                                PrankStateRepository.selectPresetAndAutoSave(selected)
-                                onOpenStudio()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Text("Customize", color = BgMain, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                    }
-                }
-            }
-
-            Text("Presets", color = PureWhite, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-
-
 @Composable
 fun PresetsScreen(
     currentEffect: PrankEffectConfig,
@@ -575,7 +584,7 @@ fun EffectsStudioScreen(
     var burnColorInt by remember { mutableIntStateOf(AndroidColor.parseColor("#0A0A0A")) }
 
     var ghostTemplates by remember(initialEffect.id) { mutableStateOf(initialEffect.ghostTemplates) }
-    var ghostOpacity by remember(initialEffect.id) { mutabableFloatStateOf(initialEffect.ghostOpacity) }
+    var ghostOpacity by remember(initialEffect.id) { mutableFloatStateOf(initialEffect.ghostOpacity) }
     var ghostColorInt by remember(initialEffect.id) { mutableIntStateOf(initialEffect.ghostColorInt) }
 
     var defects by remember(initialEffect.id) { mutableStateOf(initialEffect.defects) }
@@ -607,7 +616,6 @@ fun EffectsStudioScreen(
         }
     }
 
-    // Auto-hide bar setelah interval waktu tertentu (3.5 detik) saat mode full screen aktif dan bar muncul
     LaunchedEffect(isFullScreenMode, showControls, barTriggerTick) {
         if (isFullScreenMode && showControls) {
             delay(3500L)
@@ -616,7 +624,6 @@ fun EffectsStudioScreen(
         }
     }
 
-    // Auto-hide indikator lingkaran ukuran kuas setelah selesai digeser
     LaunchedEffect(isAdjustingBrushSize, brushSizeDp) {
         if (isAdjustingBrushSize) {
             delay(900L)
@@ -637,7 +644,6 @@ fun EffectsStudioScreen(
         )
     }
 
-    // Auto-save setiap kali strokes, defects, atau ghost berubah
     LaunchedEffect(strokes, defects, ghostTemplates, ghostOpacity, ghostColorInt, effectId, effectName, effectIsCustom) {
         PrankStateRepository.updateActiveEffect(
             PrankEffectConfig(
@@ -750,7 +756,6 @@ fun EffectsStudioScreen(
                 nowMs = System.currentTimeMillis()
             )
 
-            // Lingkaran ukuran kuas saat ukuran diatur (mirip image editor)
             if (isAdjustingBrushSize) {
                 val radiusPx = (brushSizeDp * density * PrankStateRepository.settings.value.calibrationScale).coerceAtLeast(6f)
                 val center = Offset(size.width / 2f, size.height / 2f)
@@ -772,7 +777,6 @@ fun EffectsStudioScreen(
             }
         }
 
-        // Tombol pemicu bar saat bar sedang tersembunyi di mode full screen
         if (!showControls) {
             Box(
                 modifier = Modifier
@@ -800,7 +804,6 @@ fun EffectsStudioScreen(
             }
         }
 
-        // Top Floating Bar
         if (showControls) {
             Column(
                 modifier = Modifier
@@ -827,7 +830,6 @@ fun EffectsStudioScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
                     }
 
-                    // Tombol pemicu Full Screen + hide/show status & nav bar
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -920,7 +922,6 @@ fun EffectsStudioScreen(
             }
         }
 
-        // Bottom Floating Toolbar
         if (showControls) {
             Column(
                 modifier = Modifier
@@ -1155,6 +1156,9 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var showGuideBrand by remember { mutableStateOf<String?>(null) }
+    var customAppName by remember { mutableStateOf("Pixel Ghost") }
+    var customIconShape by remember { mutableStateOf(CustomIconShape.SQUIRCLE) }
+    var selectedPictureUri by remember { mutableStateOf<Uri?>(null) }
 
     Column(
         modifier = Modifier
@@ -1183,6 +1187,15 @@ fun SettingsScreen(
             }
             Text("Settings & Trigger", color = PureWhite, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
         }
+
+        EditIconOrNameCard(
+            appName = customAppName,
+            iconShape = customIconShape,
+            selectedPictureUri = selectedPictureUri,
+            onNameChange = { customAppName = it },
+            onShapeChange = { customIconShape = it },
+            onPictureSelected = { selectedPictureUri = it }
+        )
 
         SettingsCard("Delayed Trigger") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
