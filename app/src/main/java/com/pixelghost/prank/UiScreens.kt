@@ -1,5 +1,6 @@
 package com.pixelghost.prank
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
@@ -33,16 +34,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 val BgMain = Color(0xFF0A0A0A)
@@ -231,6 +240,8 @@ fun PresetsScreen(
     onOpenStudio: () -> Unit,
     onApplyPreset: (PrankEffectConfig) -> Unit
 ) {
+    val customPresets by PrankStateRepository.customPresets.collectAsState()
+    val allPresets = remember(customPresets) { customPresets + PresetLibrary.defaultPresets }
     var selected by remember(currentEffect.id) { mutableStateOf(currentEffect) }
 
     Box(
@@ -304,7 +315,7 @@ fun PresetsScreen(
                         }
                         Column {
                             Text("Effects Studio", color = PureWhite, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                            Text("Full screen brush & auto-save", color = PureWhite, fontSize = 12.sp)
+                            Text("Custom brush, save preset & full screen", color = PureWhite, fontSize = 12.sp)
                         }
                     }
 
@@ -332,14 +343,13 @@ fun PresetsScreen(
                 contentPadding = PaddingValues(bottom = 90.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(PresetLibrary.defaultPresets, key = { it.id }) { preset ->
+                items(allPresets, key = { it.id }) { preset ->
                     val isSelected = selected.id == preset.id
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
                                 selected = preset
-                                // Auto-save langsung saat preset dipilih
                                 PrankStateRepository.selectPresetAndAutoSave(preset)
                             },
                         shape = RoundedCornerShape(26.dp),
@@ -347,6 +357,18 @@ fun PresetsScreen(
                         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) NeonGreen else SubtleBorder)
                     ) {
                         Box(modifier = Modifier.padding(14.dp)) {
+                            if (preset.isCustom) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .clip(CircleShape)
+                                        .background(NeonGreen)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text("SAVED", color = BgMain, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+
                             if (isSelected) {
                                 Box(
                                     modifier = Modifier
@@ -416,14 +438,25 @@ fun EffectsStudioScreen(
     onSaveAndApply: (PrankEffectConfig) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val density = context.resources.displayMetrics.density
     val densityDpi = context.resources.displayMetrics.densityDpi
+    val customPresets by PrankStateRepository.customPresets.collectAsState()
+    val allPresets = remember(customPresets) { customPresets + PresetLibrary.defaultPresets }
 
+    var isFullScreenMode by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Burn-In Kuas, 1 = Pixel Defect, 2 = Ghost Image, 3 = Ganti Efek (Auto-Save)
+    var barTriggerTick by remember { mutableIntStateOf(0) }
+    var isAdjustingBrushSize by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableIntStateOf(0) }
     var previewBgColor by remember { mutableStateOf(Color(0xFF0A0A0A)) }
 
     var effectName by remember(initialEffect.id) { mutableStateOf(initialEffect.name) }
     var effectId by remember(initialEffect.id) { mutableStateOf(initialEffect.id) }
+    var effectIsCustom by remember(initialEffect.id) { mutableStateOf(initialEffect.isCustom) }
+    var newPresetNameInput by remember { mutableStateOf("") }
+    var savedFeedbackText by remember { mutableStateOf<String?>(null) }
+
     var strokes by remember(initialEffect.id) { mutableStateOf(initialEffect.burnInStrokes) }
     var redoStack by remember(initialEffect.id) { mutableStateOf(listOf<BurnInStroke>()) }
     var currentStroke by remember { mutableStateOf<BurnInStroke?>(null) }
@@ -435,7 +468,7 @@ fun EffectsStudioScreen(
     var burnColorInt by remember { mutableIntStateOf(AndroidColor.parseColor("#0A0A0A")) }
 
     var ghostTemplates by remember(initialEffect.id) { mutableStateOf(initialEffect.ghostTemplates) }
-    var ghostOpacity by remember(initialEffect.id) { mutableFloatStateOf(initialEffect.ghostOpacity) }
+    var ghostOpacity by remember(initialEffect.id) { mutabableFloatStateOf(initialEffect.ghostOpacity) }
     var ghostColorInt by remember(initialEffect.id) { mutableIntStateOf(initialEffect.ghostColorInt) }
 
     var defects by remember(initialEffect.id) { mutableStateOf(initialEffect.defects) }
@@ -449,6 +482,41 @@ fun EffectsStudioScreen(
     var flickerSpeed by remember { mutableStateOf(FlickerSpeed.MEDIUM) }
     var flickerPattern by remember { mutableStateOf(FlickerPattern.RANDOM) }
 
+    fun setSystemBarsHidden(hidden: Boolean) {
+        val window = (context as? Activity)?.window ?: return
+        val controller = WindowCompat.getInsetsController(window, view)
+        if (hidden) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(isFullScreenMode) {
+        setSystemBarsHidden(isFullScreenMode)
+        onDispose {
+            setSystemBarsHidden(false)
+        }
+    }
+
+    // Auto-hide bar setelah interval waktu tertentu (3.5 detik) saat mode full screen aktif dan bar muncul
+    LaunchedEffect(isFullScreenMode, showControls, barTriggerTick) {
+        if (isFullScreenMode && showControls) {
+            delay(3500L)
+            showControls = false
+            setSystemBarsHidden(true)
+        }
+    }
+
+    // Auto-hide indikator lingkaran ukuran kuas setelah selesai digeser
+    LaunchedEffect(isAdjustingBrushSize, brushSizeDp) {
+        if (isAdjustingBrushSize) {
+            delay(900L)
+            isAdjustingBrushSize = false
+        }
+    }
+
     fun buildCurrentConfig(): PrankEffectConfig {
         return PrankEffectConfig(
             id = effectId,
@@ -457,12 +525,13 @@ fun EffectsStudioScreen(
             burnInStrokes = if (currentStroke != null) strokes + currentStroke!! else strokes,
             ghostTemplates = ghostTemplates,
             ghostOpacity = ghostOpacity,
-            ghostColorInt = ghostColorInt
+            ghostColorInt = ghostColorInt,
+            isCustom = effectIsCustom
         )
     }
 
     // Auto-save setiap kali strokes, defects, atau ghost berubah
-    LaunchedEffect(strokes, defects, ghostTemplates, ghostOpacity, ghostColorInt, effectId, effectName) {
+    LaunchedEffect(strokes, defects, ghostTemplates, ghostOpacity, ghostColorInt, effectId, effectName, effectIsCustom) {
         PrankStateRepository.updateActiveEffect(
             PrankEffectConfig(
                 id = effectId,
@@ -471,14 +540,14 @@ fun EffectsStudioScreen(
                 burnInStrokes = strokes,
                 ghostTemplates = ghostTemplates,
                 ghostOpacity = ghostOpacity,
-                ghostColorInt = ghostColorInt
+                ghostColorInt = ghostColorInt,
+                isCustom = effectIsCustom
             )
         )
     }
 
     val liveEffect = buildCurrentConfig()
 
-    // KANVAS FULL SCREEN (1 LAYAR PENUH)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -486,11 +555,13 @@ fun EffectsStudioScreen(
             .pointerInput(
                 activeTab, isEraser, brushSizeDp, brushOpacity, brushShape, burnColorInt,
                 selectedDefectType, pixelSizeDp, pixelColorInt, randomColor, pixelOpacity,
-                lineFullLength, flickerOn, flickerSpeed, flickerPattern, strokes, defects
+                lineFullLength, flickerOn, flickerSpeed, flickerPattern, strokes, defects,
+                isFullScreenMode, showControls
             ) {
                 if (activeTab == 0) {
                     detectDragGestures(
                         onDragStart = { offset ->
+                            barTriggerTick++
                             val pt = StrokePoint(
                                 (offset.x / size.width).coerceIn(0f, 1f),
                                 (offset.y / size.height).coerceIn(0f, 1f)
@@ -524,6 +595,7 @@ fun EffectsStudioScreen(
                     )
                 } else if (activeTab == 1) {
                     detectTapGestures { offset ->
+                        barTriggerTick++
                         if (defects.size >= 10) return@detectTapGestures
                         val chosenColor = if (randomColor) {
                             listOf(AndroidColor.BLACK, AndroidColor.WHITE, AndroidColor.RED, AndroidColor.GREEN, AndroidColor.BLUE).random()
@@ -545,6 +617,18 @@ fun EffectsStudioScreen(
                         defects = updated
                         PrankStateRepository.updateActiveEffect(liveEffect.copy(defects = updated))
                     }
+                } else {
+                    detectTapGestures {
+                        if (isFullScreenMode) {
+                            showControls = !showControls
+                            if (showControls) {
+                                setSystemBarsHidden(false)
+                                barTriggerTick++
+                            } else {
+                                setSystemBarsHidden(true)
+                            }
+                        }
+                    }
                 }
             }
     ) {
@@ -558,71 +642,143 @@ fun EffectsStudioScreen(
                 calibrationScale = PrankStateRepository.settings.value.calibrationScale,
                 nowMs = System.currentTimeMillis()
             )
-        }
 
-        // Top Floating Bar (Back + Nama Efek Aktif + Undo/Redo/Clear + Toggle Panel)
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(BgCard)
-                        .border(1.dp, SubtleBorder, CircleShape)
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(BgCard)
-                        .border(1.dp, NeonGreen, CircleShape)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = "$effectName • Auto-Saved",
+            // Lingkaran ukuran kuas saat ukuran diatur (mirip image editor)
+            if (isAdjustingBrushSize) {
+                val radiusPx = (brushSizeDp * density * PrankStateRepository.settings.value.calibrationScale).coerceAtLeast(6f)
+                val center = Offset(size.width / 2f, size.height / 2f)
+                if (brushShape == BrushShape.SHARP_SQUARE) {
+                    drawRect(
                         color = NeonGreen,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        topLeft = Offset(center.x - radiusPx, center.y - radiusPx),
+                        size = Size(radiusPx * 2f, radiusPx * 2f),
+                        style = Stroke(width = 3f)
+                    )
+                } else {
+                    drawCircle(
+                        color = NeonGreen,
+                        radius = radiusPx,
+                        center = center,
+                        style = Stroke(width = 3f)
                     )
                 }
+            }
+        }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioIconBtn(Icons.AutoMirrored.Rounded.Undo) {
-                        if (activeTab == 0 && strokes.isNotEmpty()) {
-                            redoStack = redoStack + strokes.last()
-                            strokes = strokes.dropLast(1)
-                        } else if (activeTab == 1 && defects.isNotEmpty()) {
-                            defects = defects.dropLast(1)
+        // Tombol pemicu bar saat bar sedang tersembunyi di mode full screen
+        if (!showControls) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .clip(CircleShape)
+                    .background(BgCard)
+                    .border(1.5.dp, NeonGreen, CircleShape)
+                    .clickable {
+                        showControls = true
+                        barTriggerTick++
+                        if (isFullScreenMode) {
+                            setSystemBarsHidden(false)
                         }
                     }
-                    StudioIconBtn(Icons.AutoMirrored.Rounded.Redo) {
-                        if (activeTab == 0 && redoStack.isNotEmpty()) {
-                            strokes = strokes + redoStack.last()
-                            redoStack = redoStack.dropLast(1)
-                        }
-                    }
-                    StudioIconBtn(if (showControls) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) {
-                        showControls = !showControls
-                    }
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Visibility, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(16.dp))
+                    Text("Panel", color = NeonGreen, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
+        }
 
-            if (showControls) {
+        // Top Floating Bar
+        if (showControls) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .then(if (!isFullScreenMode) Modifier.statusBarsPadding() else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(BgCard)
+                            .border(1.dp, SubtleBorder, CircleShape)
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
+                    }
+
+                    // Tombol pemicu Full Screen + hide/show status & nav bar
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isFullScreenMode) NeonGreen else BgCard)
+                            .border(1.dp, if (isFullScreenMode) NeonGreen else SubtleBorder, CircleShape)
+                            .clickable {
+                                val nextFull = !isFullScreenMode
+                                isFullScreenMode = nextFull
+                                setSystemBarsHidden(nextFull)
+                                barTriggerTick++
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                if (isFullScreenMode) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = null,
+                                tint = if (isFullScreenMode) BgMain else PureWhite,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isFullScreenMode) "Full: ON" else "Full Screen",
+                                color = if (isFullScreenMode) BgMain else PureWhite,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StudioIconBtn(Icons.AutoMirrored.Rounded.Undo) {
+                            barTriggerTick++
+                            if (activeTab == 0 && strokes.isNotEmpty()) {
+                                redoStack = redoStack + strokes.last()
+                                strokes = strokes.dropLast(1)
+                            } else if (activeTab == 1 && defects.isNotEmpty()) {
+                                defects = defects.dropLast(1)
+                            }
+                        }
+                        StudioIconBtn(Icons.AutoMirrored.Rounded.Redo) {
+                            barTriggerTick++
+                            if (activeTab == 0 && redoStack.isNotEmpty()) {
+                                strokes = strokes + redoStack.last()
+                                redoStack = redoStack.dropLast(1)
+                            }
+                        }
+                        StudioIconBtn(Icons.Rounded.VisibilityOff) {
+                            showControls = false
+                            if (isFullScreenMode) {
+                                setSystemBarsHidden(true)
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
@@ -647,20 +803,23 @@ fun EffectsStudioScreen(
                                     color = if (previewBgColor == bg) NeonGreen else SubtleBorder,
                                     shape = CircleShape
                                 )
-                                .clickable { previewBgColor = bg }
+                                .clickable {
+                                    barTriggerTick++
+                                    previewBgColor = bg
+                                }
                         )
                     }
                 }
             }
         }
 
-        // Bottom Floating Toolbar (Bisa di-hide agar kanvas 100% bersih saat menggambar tepi layar)
+        // Bottom Floating Toolbar
         if (showControls) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
+                    .then(if (!isFullScreenMode) Modifier.navigationBarsPadding() else Modifier)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -670,13 +829,16 @@ fun EffectsStudioScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Kuas Burn-In", "Pixel (${defects.size}/10)", "Ghost", "Ganti Efek").forEachIndexed { idx, label ->
+                    listOf("Kuas Burn-In", "Pixel (${defects.size}/10)", "Ghost", "Simpan / Efek").forEachIndexed { idx, label ->
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(if (activeTab == idx) NeonGreen else BgCard)
                                 .border(1.dp, if (activeTab == idx) NeonGreen else SubtleBorder, CircleShape)
-                                .clickable { activeTab = idx }
+                                .clickable {
+                                    barTriggerTick++
+                                    activeTab = idx
+                                }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -693,7 +855,7 @@ fun EffectsStudioScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(175.dp),
+                        .height(190.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = BgCard,
                     border = BorderStroke(1.dp, SubtleBorder)
@@ -708,10 +870,10 @@ fun EffectsStudioScreen(
                         when (activeTab) {
                             0 -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    TogglePill("Kuas", !isEraser) { isEraser = false }
-                                    TogglePill("Eraser", isEraser) { isEraser = true }
-                                    TogglePill("Blur", brushShape == BrushShape.SOFT_ROUND) { brushShape = BrushShape.SOFT_ROUND }
-                                    TogglePill("Tajam", brushShape == BrushShape.SHARP_SQUARE) { brushShape = BrushShape.SHARP_SQUARE }
+                                    TogglePill("Kuas", !isEraser) { barTriggerTick++; isEraser = false }
+                                    TogglePill("Eraser", isEraser) { barTriggerTick++; isEraser = true }
+                                    TogglePill("Blur", brushShape == BrushShape.SOFT_ROUND) { barTriggerTick++; brushShape = BrushShape.SOFT_ROUND }
+                                    TogglePill("Tajam", brushShape == BrushShape.SHARP_SQUARE) { barTriggerTick++; brushShape = BrushShape.SHARP_SQUARE }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf(
@@ -719,11 +881,18 @@ fun EffectsStudioScreen(
                                         "#080808" to AndroidColor.parseColor("#080808"),
                                         "Putih Susu" to AndroidColor.WHITE
                                     ).forEach { (label, col) ->
-                                        TogglePill(label, burnColorInt == col) { burnColorInt = col }
+                                        TogglePill(label, burnColorInt == col) { barTriggerTick++; burnColorInt = col }
                                     }
                                 }
-                                PlayfulSlider("Ukuran Kuas: ${brushSizeDp.toInt()}px", brushSizeDp, 5f..200f) { brushSizeDp = it }
-                                PlayfulSlider("Opacity Burn-In: ${(brushOpacity * 100).toInt()}%", brushOpacity, 0.05f..0.60f) { brushOpacity = it }
+                                PlayfulSlider("Ukuran Kuas: ${brushSizeDp.toInt()}dp", brushSizeDp, 5f..160f) {
+                                    barTriggerTick++
+                                    isAdjustingBrushSize = true
+                                    brushSizeDp = it
+                                }
+                                PlayfulSlider("Opacity Burn-In: ${(brushOpacity * 100).toInt()}%", brushOpacity, 0.05f..0.60f) {
+                                    barTriggerTick++
+                                    brushOpacity = it
+                                }
                             }
 
                             1 -> {
@@ -732,7 +901,7 @@ fun EffectsStudioScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     DefectType.entries.forEach { type ->
-                                        TogglePill(type.label, selectedDefectType == type) { selectedDefectType = type }
+                                        TogglePill(type.label, selectedDefectType == type) { barTriggerTick++; selectedDefectType = type }
                                     }
                                 }
                                 Row(
@@ -747,17 +916,24 @@ fun EffectsStudioScreen(
                                         "Biru" to AndroidColor.BLUE
                                     ).forEach { (lbl, col) ->
                                         TogglePill(lbl, !randomColor && pixelColorInt == col) {
+                                            barTriggerTick++
                                             randomColor = false
                                             pixelColorInt = col
                                         }
                                     }
-                                    TogglePill("Acak", randomColor) { randomColor = true }
+                                    TogglePill("Acak", randomColor) { barTriggerTick++; randomColor = true }
                                 }
                                 val isLine = selectedDefectType == DefectType.VERTICAL_LINE || selectedDefectType == DefectType.HORIZONTAL_LINE
                                 val maxSize = if (isLine) 5f else 10f
                                 if (pixelSizeDp > maxSize) pixelSizeDp = maxSize
-                                PlayfulSlider("Ukuran: ${pixelSizeDp.toInt()}px", pixelSizeDp, 1f..maxSize) { pixelSizeDp = it }
-                                PlayfulSlider("Opacity: ${(pixelOpacity * 100).toInt()}%", pixelOpacity, 0.1f..1.0f) { pixelOpacity = it }
+                                PlayfulSlider("Ukuran: ${pixelSizeDp.toInt()}dp", pixelSizeDp, 1f..maxSize) {
+                                    barTriggerTick++
+                                    pixelSizeDp = it
+                                }
+                                PlayfulSlider("Opacity: ${(pixelOpacity * 100).toInt()}%", pixelOpacity, 0.1f..1.0f) {
+                                    barTriggerTick++
+                                    pixelOpacity = it
+                                }
                             }
 
                             2 -> {
@@ -765,31 +941,82 @@ fun EffectsStudioScreen(
                                     GhostTemplate.entries.forEach { tpl ->
                                         val active = ghostTemplates.contains(tpl)
                                         TogglePill(tpl.label, active) {
+                                            barTriggerTick++
                                             ghostTemplates = if (active) ghostTemplates - tpl else ghostTemplates + tpl
                                         }
                                     }
                                 }
-                                PlayfulSlider("Opacity Ghost: ${(ghostOpacity * 100).toInt()}%", ghostOpacity, 0.05f..0.60f) { ghostOpacity = it }
+                                PlayfulSlider("Opacity Ghost: ${(ghostOpacity * 100).toInt()}%", ghostOpacity, 0.05f..0.60f) {
+                                    barTriggerTick++
+                                    ghostOpacity = it
+                                }
                             }
 
                             3 -> {
-                                Text("Pindah & langsung edit (auto-save):", color = NeonGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = newPresetNameInput,
+                                        onValueChange = {
+                                            barTriggerTick++
+                                            newPresetNameInput = it
+                                        },
+                                        placeholder = { Text("Nama preset (mis. Burn-In Pojok)", color = PureWhite, fontSize = 12.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = PureWhite,
+                                            unfocusedTextColor = PureWhite,
+                                            focusedBorderColor = NeonGreen,
+                                            unfocusedBorderColor = SubtleBorder
+                                        )
+                                    )
+                                    Button(
+                                        onClick = {
+                                            barTriggerTick++
+                                            val saved = PrankStateRepository.saveAsNewPreset(newPresetNameInput, liveEffect)
+                                            effectId = saved.id
+                                            effectName = saved.name
+                                            effectIsCustom = true
+                                            newPresetNameInput = ""
+                                            savedFeedbackText = "Tersimpan sebagai '${saved.name}'"
+                                        },
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = BgMain)
+                                    ) {
+                                        Text("Simpan", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                    }
+                                }
+
+                                savedFeedbackText?.let { msg ->
+                                    Text(msg, color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Text("Ganti & edit langsung (auto-save):", color = PureWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    PresetLibrary.defaultPresets.forEach { p ->
-                                        TogglePill(p.name, effectId == p.id) {
-                                            // Auto-save langsung saat ganti efek di studio
+                                    allPresets.forEach { p ->
+                                        TogglePill(
+                                            label = if (p.isCustom) "★ ${p.name}" else p.name,
+                                            selected = effectId == p.id
+                                        ) {
+                                            barTriggerTick++
                                             PrankStateRepository.selectPresetAndAutoSave(p)
                                             effectId = p.id
                                             effectName = p.name
+                                            effectIsCustom = p.isCustom
                                             defects = p.defects
                                             strokes = p.burnInStrokes
                                             redoStack = emptyList()
                                             ghostTemplates = p.ghostTemplates
                                             ghostOpacity = p.ghostOpacity
                                             ghostColorInt = p.ghostColorInt
+                                            savedFeedbackText = null
                                         }
                                     }
                                 }
