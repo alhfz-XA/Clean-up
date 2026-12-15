@@ -1,24 +1,29 @@
 package com.pixelghost.prank
 
-import android.graphics.Color
+import android.graphics.Color as AndroidColor
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.UUID
+
+val BgMain = Color(0xFF0A0A0A)
+val BgCard = Color(0xFF080808)
+val NeonGreen = Color(0xFF39FF78)
+val PureWhite = Color(0xFFFFFFFF)
+val SubtleBorder = Color(0x33FFFFFF)
 
 enum class DefectType(val label: String) {
     DEAD_PIXEL("Dead Pixel"),
     STUCK_PIXEL("Stuck Pixel"),
-    HOT_PIXEL("Hot Pixel"),
-    DEAD_CLUSTER("Dead Cluster"),
     VERTICAL_LINE("Garis Vertikal"),
-    HORIZONTAL_LINE("Garis Horizontal")
+    HORIZONTAL_LINE("Garis Horizontal"),
+    PIXEL_CLUSTER("Kluster Pixel")
 }
 
 enum class FlickerSpeed(val label: String, val intervalMs: Long) {
-    SLOW("Lambat", 420L),
-    MEDIUM("Sedang", 160L),
-    FAST("Cepat", 65L)
+    SLOW("Pelan", 900L),
+    MEDIUM("Sedang", 350L),
+    FAST("Cepat", 120L)
 }
 
 enum class FlickerPattern(val label: String) {
@@ -27,41 +32,43 @@ enum class FlickerPattern(val label: String) {
 }
 
 enum class BrushShape(val label: String) {
-    SOFT_ROUND("Bulat Blur"),
-    SHARP_SQUARE("Kotak Tajam")
+    SOFT_ROUND("Blur"),
+    SHARP_SQUARE("Tajam")
 }
 
 enum class GhostTemplate(val label: String) {
     STATUS_BAR("Status Bar"),
-    KEYBOARD("Keyboard"),
-    YOUTUBE_LOGO("Logo YouTube")
+    NAV_BAR("Nav Bar"),
+    KEYBOARD("Keyboard")
 }
 
-data class PixelDefect(
-    val id: String = UUID.randomUUID().toString(),
-    val type: DefectType,
+data class StrokePoint(
     val xPercent: Float,
-    val yPercent: Float,
-    val sizeDp: Float = 2f,
-    val colorInt: Int = Color.BLACK,
-    val opacity: Float = 1.0f,
-    val fullLength: Boolean = true,
-    val lengthPercent: Float = 1.0f,
-    val flickerEnabled: Boolean = false,
-    val flickerSpeed: FlickerSpeed = FlickerSpeed.MEDIUM,
-    val flickerPattern: FlickerPattern = FlickerPattern.RANDOM,
-    val clusterSeed: Int = (1..9999).random()
+    val yPercent: Float
 )
-
-data class StrokePoint(val xPercent: Float, val yPercent: Float)
 
 data class BurnInStroke(
     val points: List<StrokePoint>,
     val sizeDp: Float,
     val opacity: Float,
     val colorInt: Int,
-    val shape: BrushShape,
+    val shape: BrushShape = BrushShape.SOFT_ROUND,
     val isEraser: Boolean = false
+)
+
+data class PixelDefect(
+    val type: DefectType,
+    val xPercent: Float,
+    val yPercent: Float,
+    val sizeDp: Float,
+    val colorInt: Int,
+    val opacity: Float = 1f,
+    val fullLength: Boolean = true,
+    val lengthPercent: Float = 1f,
+    val flickerEnabled: Boolean = false,
+    val flickerSpeed: FlickerSpeed = FlickerSpeed.MEDIUM,
+    val flickerPattern: FlickerPattern = FlickerPattern.RANDOM,
+    val clusterSeed: Int = 1
 )
 
 data class PrankEffectConfig(
@@ -70,185 +77,122 @@ data class PrankEffectConfig(
     val defects: List<PixelDefect> = emptyList(),
     val burnInStrokes: List<BurnInStroke> = emptyList(),
     val ghostTemplates: Set<GhostTemplate> = emptySet(),
-    val ghostOpacity: Float = 0.22f,
-    val ghostColorInt: Int = Color.parseColor("#0A0A0A"),
+    val ghostOpacity: Float = 0.18f,
+    val ghostColorInt: Int = AndroidColor.WHITE,
     val isCustom: Boolean = false
 )
 
 data class PrankSettings(
     val delaySeconds: Int = 0,
     val shakeToTrigger: Boolean = false,
-    val autoStopMinutes: Int = 10,
-    val calibrationScale: Float = 1.0f
+    val autoStopMinutes: Int = 0,
+    val calibrationScale: Float = 1f
 )
 
 object PresetLibrary {
     val defaultPresets: List<PrankEffectConfig> = listOf(
         PrankEffectConfig(
-            id = "dead_center",
-            name = "1 Dead Pixel Tengah",
-            defects = listOf(
-                PixelDefect(
-                    type = DefectType.DEAD_PIXEL,
-                    xPercent = 0.5f,
-                    yPercent = 0.48f,
-                    sizeDp = 2.5f,
-                    colorInt = Color.BLACK
-                )
-            )
-        ),
-        PrankEffectConfig(
-            id = "green_line",
-            name = "Green Line",
+            id = "green_line_classic",
+            name = "Green Line IPS",
             defects = listOf(
                 PixelDefect(
                     type = DefectType.VERTICAL_LINE,
                     xPercent = 0.72f,
-                    yPercent = 0f,
-                    sizeDp = 1.5f,
-                    colorInt = Color.parseColor("#00FF00"),
+                    yPercent = 0.5f,
+                    sizeDp = 2f,
+                    colorInt = AndroidColor.GREEN,
+                    opacity = 0.95f,
                     fullLength = true
                 )
             )
         ),
         PrankEffectConfig(
-            id = "vline_right",
-            name = "Garis Vertikal Kanan",
+            id = "dead_pixel_cluster",
+            name = "Dead Pixel Pojok",
             defects = listOf(
                 PixelDefect(
-                    type = DefectType.VERTICAL_LINE,
+                    type = DefectType.PIXEL_CLUSTER,
                     xPercent = 0.82f,
-                    yPercent = 0f,
-                    sizeDp = 1.5f,
-                    colorInt = Color.parseColor("#00FF00"),
-                    fullLength = true
-                ),
-                PixelDefect(
-                    type = DefectType.VERTICAL_LINE,
-                    xPercent = 0.835f,
-                    yPercent = 0f,
-                    sizeDp = 1f,
-                    colorInt = Color.BLACK,
-                    fullLength = true,
-                    flickerEnabled = true,
-                    flickerSpeed = FlickerSpeed.FAST
+                    yPercent = 0.18f,
+                    sizeDp = 6f,
+                    colorInt = AndroidColor.BLACK,
+                    opacity = 1f,
+                    clusterSeed = 404
                 )
             )
         ),
         PrankEffectConfig(
-            id = "cluster_corner",
-            name = "Cluster Pixel Pojok",
+            id = "ghost_navbar",
+            name = "Ghosting NavBar",
+            ghostTemplates = setOf(GhostTemplate.STATUS_BAR, GhostTemplate.NAV_BAR),
+            ghostOpacity = 0.24f,
+            ghostColorInt = AndroidColor.WHITE
+        ),
+        PrankEffectConfig(
+            id = "rgb_stuck",
+            name = "Stuck Pixel RGB",
             defects = listOf(
-                PixelDefect(
-                    type = DefectType.DEAD_CLUSTER,
-                    xPercent = 0.84f,
-                    yPercent = 0.14f,
-                    sizeDp = 2.5f,
-                    colorInt = Color.BLACK,
-                    clusterSeed = 777
-                ),
                 PixelDefect(
                     type = DefectType.STUCK_PIXEL,
-                    xPercent = 0.80f,
-                    yPercent = 0.16f,
-                    sizeDp = 2f,
-                    colorInt = Color.RED
-                )
-            )
-        ),
-        PrankEffectConfig(
-            id = "burnin_statusbar",
-            name = "Burn-In Status Bar",
-            ghostTemplates = setOf(GhostTemplate.STATUS_BAR),
-            ghostOpacity = 0.28f,
-            ghostColorInt = Color.parseColor("#080808")
-        ),
-        PrankEffectConfig(
-            id = "burnin_keyboard",
-            name = "Burn-In Keyboard",
-            ghostTemplates = setOf(GhostTemplate.KEYBOARD),
-            ghostOpacity = 0.25f,
-            ghostColorInt = Color.parseColor("#0A0A0A")
-        ),
-        PrankEffectConfig(
-            id = "multi_ips",
-            name = "Garis + Ghost YouTube",
-            defects = listOf(
-                PixelDefect(
-                    type = DefectType.HORIZONTAL_LINE,
-                    xPercent = 0f,
-                    yPercent = 0.34f,
-                    sizeDp = 1.2f,
-                    colorInt = Color.WHITE,
-                    opacity = 0.9f,
+                    xPercent = 0.35f,
+                    yPercent = 0.42f,
+                    sizeDp = 3f,
+                    colorInt = AndroidColor.RED,
+                    opacity = 1f,
                     flickerEnabled = true,
                     flickerSpeed = FlickerSpeed.MEDIUM
                 ),
                 PixelDefect(
-                    type = DefectType.HOT_PIXEL,
-                    xPercent = 0.28f,
-                    yPercent = 0.62f,
-                    sizeDp = 2f,
-                    colorInt = Color.WHITE
+                    type = DefectType.STUCK_PIXEL,
+                    xPercent = 0.61f,
+                    yPercent = 0.58f,
+                    sizeDp = 3f,
+                    colorInt = AndroidColor.BLUE,
+                    opacity = 1f
                 )
-            ),
-            ghostTemplates = setOf(GhostTemplate.YOUTUBE_LOGO),
-            ghostOpacity = 0.22f,
-            ghostColorInt = Color.WHITE
+            )
         )
     )
 }
 
 object PrankStateRepository {
-    private val _isPrankActive = MutableStateFlow(false)
-    val isPrankActive: StateFlow<Boolean> = _isPrankActive.asStateFlow()
-
-    private val _isWaitingTrigger = MutableStateFlow(false)
-    val isWaitingTrigger: StateFlow<Boolean> = _isWaitingTrigger.asStateFlow()
+    private val _activeEffect = MutableStateFlow(PresetLibrary.defaultPresets.first())
+    val activeEffect: StateFlow<PrankEffectConfig> = _activeEffect.asStateFlow()
 
     private val _customPresets = MutableStateFlow<List<PrankEffectConfig>>(emptyList())
     val customPresets: StateFlow<List<PrankEffectConfig>> = _customPresets.asStateFlow()
 
-    private val _activeEffect = MutableStateFlow(PresetLibrary.defaultPresets[1])
-    val activeEffect: StateFlow<PrankEffectConfig> = _activeEffect.asStateFlow()
-
     private val _settings = MutableStateFlow(PrankSettings())
     val settings: StateFlow<PrankSettings> = _settings.asStateFlow()
 
-    fun setPrankActive(active: Boolean) {
-        _isPrankActive.value = active
-        if (!active) _isWaitingTrigger.value = false
-    }
+    private val _isOverlayActive = MutableStateFlow(false)
+    val isOverlayActive: StateFlow<Boolean> = _isOverlayActive.asStateFlow()
 
-    fun setWaitingTrigger(waiting: Boolean) {
-        _isWaitingTrigger.value = waiting
-    }
+    private val _isWaitingTrigger = MutableStateFlow(false)
+    val isWaitingTrigger: StateFlow<Boolean> = _isWaitingTrigger.asStateFlow()
 
     fun updateActiveEffect(effect: PrankEffectConfig) {
         _activeEffect.value = effect
         if (effect.isCustom) {
-            _customPresets.value = _customPresets.value.map {
-                if (it.id == effect.id) effect else it
+            val current = _customPresets.value
+            val idx = current.indexOfFirst { it.id == effect.id }
+            if (idx >= 0) {
+                val updated = current.toMutableList()
+                updated[idx] = effect
+                _customPresets.value = updated
             }
         }
     }
 
-    fun selectPresetAndAutoSave(preset: PrankEffectConfig) {
-        _activeEffect.value = preset.copy(
-            defects = preset.defects.map { it.copy(id = UUID.randomUUID().toString()) },
-            burnInStrokes = preset.burnInStrokes.toList(),
-            ghostTemplates = preset.ghostTemplates.toSet()
-        )
+    fun selectPresetAndAutoSave(effect: PrankEffectConfig) {
+        updateActiveEffect(effect)
     }
 
-    fun saveAsNewPreset(name: String, source: PrankEffectConfig): PrankEffectConfig {
-        val cleanName = name.trim().ifEmpty { "Preset Kustom ${_customPresets.value.size + 1}" }
-        val newPreset = source.copy(
-            id = "custom_${UUID.randomUUID()}",
+    fun saveAsNewPreset(rawName: String, baseEffect: PrankEffectConfig): PrankEffectConfig {
+        val cleanName = rawName.trim().ifEmpty { "Custom #${_customPresets.value.size + 1}" }
+        val newPreset = baseEffect.copy(
+            id = "custom_${System.currentTimeMillis()}",
             name = cleanName,
-            defects = source.defects.map { it.copy(id = UUID.randomUUID().toString()) },
-            burnInStrokes = source.burnInStrokes.toList(),
-            ghostTemplates = source.ghostTemplates.toSet(),
             isCustom = true
         )
         _customPresets.value = listOf(newPreset) + _customPresets.value
@@ -256,7 +200,15 @@ object PrankStateRepository {
         return newPreset
     }
 
-    fun updateSettings(settings: PrankSettings) {
-        _settings.value = settings
+    fun updateSettings(newSettings: PrankSettings) {
+        _settings.value = newSettings
+    }
+
+    fun setOverlayActive(active: Boolean) {
+        _isOverlayActive.value = active
+    }
+
+    fun setWaitingTrigger(waiting: Boolean) {
+        _isWaitingTrigger.value = waiting
     }
 }
