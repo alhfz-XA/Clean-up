@@ -24,7 +24,6 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -68,7 +67,6 @@ class PixelOverlayService : Service(), SensorEventListener {
         showOverlayNow()
     }
 
-    // Deteksi tombol Power 3x cepat & Volume Up/Down cepat
     private val hardwareShortcutReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val now = System.currentTimeMillis()
@@ -188,12 +186,13 @@ class PixelOverlayService : Service(), SensorEventListener {
         unregisterShake()
 
         val view = OverlayCanvasView(this)
-        // PENTING: Tidak memakai FLAG_NOT_TOUCHABLE agar area cacat bisa memblokir sentuhan
+        // Touchscreen tetap berfungsi normal (FLAG_NOT_TOUCHABLE) agar layar bisa ditekan/di-scroll
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -209,7 +208,6 @@ class PixelOverlayService : Service(), SensorEventListener {
         windowManager.addView(view, params)
         vibrateBrief()
 
-        // Auto-stop timer
         val autoStopMin = PrankStateRepository.settings.value.autoStopMinutes
         handler.removeCallbacks(autoStopRunnable)
         if (autoStopMin > 0) {
@@ -295,7 +293,6 @@ class PixelOverlayService : Service(), SensorEventListener {
         }
 
         init {
-            // Software layer memastikan BlurMaskFilter tampil konsisten di semua GPU HP
             setLayerType(LAYER_TYPE_SOFTWARE, null)
             animHandler.post(ticker)
         }
@@ -303,11 +300,6 @@ class PixelOverlayService : Service(), SensorEventListener {
         fun stopAnimation() {
             running = false
             animHandler.removeCallbacks(ticker)
-        }
-
-        override fun onTouchEvent(event: MotionEvent?): Boolean {
-            // Mengkonsumsi sentuhan agar layar terasa tidak responsif seperti kerusakan LCD asli
-            return true
         }
 
         override fun onDraw(canvas: Canvas) {
