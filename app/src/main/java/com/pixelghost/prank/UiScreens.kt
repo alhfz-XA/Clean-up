@@ -45,17 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.random.Random
 
-// Palet Strict Tanpa Abu-Abu
 val BgMain = Color(0xFF0A0A0A)
 val BgCard = Color(0xFF080808)
 val NeonGreen = Color(0xFF4DFF7A)
 val PureWhite = Color(0xFFFFFFFF)
-val AlertRed = Color(0xFFFF3B3B)
 val SubtleBorder = Color(0x26FFFFFF)
 
-// ==========================================
-// 1. HALAMAN UTAMA (HOME)
-// ==========================================
 @Composable
 fun HomeScreen(
     isActive: Boolean,
@@ -74,7 +69,6 @@ fun HomeScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Header Atas
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -102,7 +96,6 @@ fun HomeScreen(
             }
         }
 
-        // Card 1: Status & Tombol Power Besar
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
@@ -139,7 +132,6 @@ fun HomeScreen(
                     )
                 }
 
-                // Ring Luar + Tombol Power Bulat
                 Box(
                     modifier = Modifier
                         .size(144.dp)
@@ -169,7 +161,6 @@ fun HomeScreen(
             }
         }
 
-        // Card 2: SCREEN EFFECT Preview Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
@@ -181,7 +172,6 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .padding(20.dp)
             ) {
-                // Tombol Pill "Change ->"
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -230,14 +220,10 @@ fun HomeScreen(
             }
         }
 
-        // Ruang kosong hitam lega di bagian bawah sesuai prinsip UI
         Spacer(modifier = Modifier.weight(1f))
     }
 }
 
-// ==========================================
-// 2. HALAMAN SELECT EFFECT / PRESETS
-// ==========================================
 @Composable
 fun PresetsScreen(
     currentEffect: PrankEffectConfig,
@@ -245,7 +231,7 @@ fun PresetsScreen(
     onOpenStudio: () -> Unit,
     onApplyPreset: (PrankEffectConfig) -> Unit
 ) {
-    var selected by remember { mutableStateOf(currentEffect) }
+    var selected by remember(currentEffect.id) { mutableStateOf(currentEffect) }
 
     Box(
         modifier = Modifier
@@ -260,7 +246,6 @@ fun PresetsScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -289,7 +274,6 @@ fun PresetsScreen(
                 }
             }
 
-            // Card Effects Studio
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -320,7 +304,7 @@ fun PresetsScreen(
                         }
                         Column {
                             Text("Effects Studio", color = PureWhite, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                            Text("Create your own screen effect", color = PureWhite, fontSize = 12.sp)
+                            Text("Full screen brush & auto-save", color = PureWhite, fontSize = 12.sp)
                         }
                     }
 
@@ -328,7 +312,10 @@ fun PresetsScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(NeonGreen)
-                            .clickable(onClick = onOpenStudio)
+                            .clickable {
+                                PrankStateRepository.selectPresetAndAutoSave(selected)
+                                onOpenStudio()
+                            }
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
                         Text("Customize", color = BgMain, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
@@ -338,7 +325,6 @@ fun PresetsScreen(
 
             Text("Presets", color = PureWhite, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
 
-            // Grid 2 Kolom Preset
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -346,12 +332,16 @@ fun PresetsScreen(
                 contentPadding = PaddingValues(bottom = 90.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(PresetLibrary.defaultPresets) { preset ->
+                items(PresetLibrary.defaultPresets, key = { it.id }) { preset ->
                     val isSelected = selected.id == preset.id
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { selected = preset },
+                            .clickable {
+                                selected = preset
+                                // Auto-save langsung saat preset dipilih
+                                PrankStateRepository.selectPresetAndAutoSave(preset)
+                            },
                         shape = RoundedCornerShape(26.dp),
                         color = BgCard,
                         border = BorderStroke(if (isSelected) 2.dp else 1.dp, if (isSelected) NeonGreen else SubtleBorder)
@@ -400,7 +390,6 @@ fun PresetsScreen(
             }
         }
 
-        // Floating Pill Button Bawah
         Button(
             onClick = { onApplyPreset(selected) },
             modifier = Modifier
@@ -420,9 +409,6 @@ fun PresetsScreen(
     }
 }
 
-// ==========================================
-// 3. EFFECTS STUDIO (EDITING PIXEL + BURN-IN)
-// ==========================================
 @Composable
 fun EffectsStudioScreen(
     initialEffect: PrankEffectConfig,
@@ -432,27 +418,27 @@ fun EffectsStudioScreen(
     val context = LocalContext.current
     val densityDpi = context.resources.displayMetrics.densityDpi
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Burn-In Kuas, 1 = Pixel Defect, 2 = Ghost Image
-    var previewBgColor by remember { mutableStateOf(Color(0xFF0A0A0A)) } // Default #0A0A0A (No Gray!)
+    var showControls by remember { mutableStateOf(true) }
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Burn-In Kuas, 1 = Pixel Defect, 2 = Ghost Image, 3 = Ganti Efek (Auto-Save)
+    var previewBgColor by remember { mutableStateOf(Color(0xFF0A0A0A)) }
 
-    // State Burn-In + Undo/Redo
-    var strokes by remember { mutableStateOf(initialEffect.burnInStrokes) }
-    var redoStack by remember { mutableStateOf(listOf<BurnInStroke>()) }
+    var effectName by remember(initialEffect.id) { mutableStateOf(initialEffect.name) }
+    var effectId by remember(initialEffect.id) { mutableStateOf(initialEffect.id) }
+    var strokes by remember(initialEffect.id) { mutableStateOf(initialEffect.burnInStrokes) }
+    var redoStack by remember(initialEffect.id) { mutableStateOf(listOf<BurnInStroke>()) }
     var currentStroke by remember { mutableStateOf<BurnInStroke?>(null) }
 
     var isEraser by remember { mutableStateOf(false) }
-    var brushSizeDp by remember { mutableFloatStateOf(40f) }      // 5 - 200
-    var brushOpacity by remember { mutableFloatStateOf(0.22f) }   // 0.05 - 0.60
+    var brushSizeDp by remember { mutableFloatStateOf(40f) }
+    var brushOpacity by remember { mutableFloatStateOf(0.22f) }
     var brushShape by remember { mutableStateOf(BrushShape.SOFT_ROUND) }
     var burnColorInt by remember { mutableIntStateOf(AndroidColor.parseColor("#0A0A0A")) }
 
-    // State Ghost Image
-    var ghostTemplates by remember { mutableStateOf(initialEffect.ghostTemplates) }
-    var ghostOpacity by remember { mutableFloatStateOf(initialEffect.ghostOpacity) }
-    var ghostColorInt by remember { mutableIntStateOf(initialEffect.ghostColorInt) }
+    var ghostTemplates by remember(initialEffect.id) { mutableStateOf(initialEffect.ghostTemplates) }
+    var ghostOpacity by remember(initialEffect.id) { mutableFloatStateOf(initialEffect.ghostOpacity) }
+    var ghostColorInt by remember(initialEffect.id) { mutableIntStateOf(initialEffect.ghostColorInt) }
 
-    // State Pixel Defect (Max 10)
-    var defects by remember { mutableStateOf(initialEffect.defects) }
+    var defects by remember(initialEffect.id) { mutableStateOf(initialEffect.defects) }
     var selectedDefectType by remember { mutableStateOf(DefectType.DEAD_PIXEL) }
     var pixelSizeDp by remember { mutableFloatStateOf(2f) }
     var pixelColorInt by remember { mutableIntStateOf(AndroidColor.BLACK) }
@@ -463,353 +449,370 @@ fun EffectsStudioScreen(
     var flickerSpeed by remember { mutableStateOf(FlickerSpeed.MEDIUM) }
     var flickerPattern by remember { mutableStateOf(FlickerPattern.RANDOM) }
 
-    val liveEffect = PrankEffectConfig(
-        id = "custom_studio",
-        name = "Custom Studio",
-        defects = defects,
-        burnInStrokes = if (currentStroke != null) strokes + currentStroke!! else strokes,
-        ghostTemplates = ghostTemplates,
-        ghostOpacity = ghostOpacity,
-        ghostColorInt = ghostColorInt
-    )
+    fun buildCurrentConfig(): PrankEffectConfig {
+        return PrankEffectConfig(
+            id = effectId,
+            name = effectName,
+            defects = defects,
+            burnInStrokes = if (currentStroke != null) strokes + currentStroke!! else strokes,
+            ghostTemplates = ghostTemplates,
+            ghostOpacity = ghostOpacity,
+            ghostColorInt = ghostColorInt
+        )
+    }
 
-    Column(
+    // Auto-save setiap kali strokes, defects, atau ghost berubah
+    LaunchedEffect(strokes, defects, ghostTemplates, ghostOpacity, ghostColorInt, effectId, effectName) {
+        PrankStateRepository.updateActiveEffect(
+            PrankEffectConfig(
+                id = effectId,
+                name = effectName,
+                defects = defects,
+                burnInStrokes = strokes,
+                ghostTemplates = ghostTemplates,
+                ghostOpacity = ghostOpacity,
+                ghostColorInt = ghostColorInt
+            )
+        )
+    }
+
+    val liveEffect = buildCurrentConfig()
+
+    // KANVAS FULL SCREEN (1 LAYAR PENUH)
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgMain)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Header Studio
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(BgCard)
-                    .border(1.dp, SubtleBorder, CircleShape)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center
+            .background(previewBgColor)
+            .pointerInput(
+                activeTab, isEraser, brushSizeDp, brushOpacity, brushShape, burnColorInt,
+                selectedDefectType, pixelSizeDp, pixelColorInt, randomColor, pixelOpacity,
+                lineFullLength, flickerOn, flickerSpeed, flickerPattern, strokes, defects
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
-            }
-
-            Text("Effects Studio", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-
-            // Undo / Redo / Clear
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioIconBtn(Icons.AutoMirrored.Rounded.Undo) {
-                    if (activeTab == 0 && strokes.isNotEmpty()) {
-                        redoStack = redoStack + strokes.last()
-                        strokes = strokes.dropLast(1)
-                    } else if (activeTab == 1 && defects.isNotEmpty()) {
-                        defects = defects.dropLast(1)
-                    }
-                }
-                StudioIconBtn(Icons.AutoMirrored.Rounded.Redo) {
-                    if (activeTab == 0 && redoStack.isNotEmpty()) {
-                        strokes = strokes + redoStack.last()
-                        redoStack = redoStack.dropLast(1)
-                    }
-                }
-                StudioIconBtn(Icons.Rounded.Delete) {
-                    strokes = emptyList()
-                    redoStack = emptyList()
-                    defects = emptyList()
-                    ghostTemplates = emptySet()
-                }
-            }
-        }
-
-        // Preview Canvas Interaktif
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(26.dp))
-                .background(previewBgColor)
-                .border(2.dp, SubtleBorder, RoundedCornerShape(26.dp))
-                .pointerInput(activeTab, isEraser, brushSizeDp, brushOpacity, brushShape, burnColorInt,
-                    selectedDefectType, pixelSizeDp, pixelColorInt, randomColor, pixelOpacity, lineFullLength, flickerOn, flickerSpeed, flickerPattern) {
-                    if (activeTab == 0) {
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                val pt = StrokePoint(
-                                    (offset.x / size.width).coerceIn(0f, 1f),
-                                    (offset.y / size.height).coerceIn(0f, 1f)
-                                )
-                                currentStroke = BurnInStroke(
-                                    points = listOf(pt),
-                                    sizeDp = brushSizeDp,
-                                    opacity = brushOpacity,
-                                    colorInt = burnColorInt,
-                                    shape = brushShape,
-                                    isEraser = isEraser
-                                )
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val pt = StrokePoint(
-                                    (change.position.x / size.width).coerceIn(0f, 1f),
-                                    (change.position.y / size.height).coerceIn(0f, 1f)
-                                )
-                                currentStroke = currentStroke?.copy(points = currentStroke!!.points + pt)
-                            },
-                            onDragEnd = {
-                                currentStroke?.let {
-                                    strokes = strokes + it
-                                    redoStack = emptyList()
-                                }
-                                currentStroke = null
+                if (activeTab == 0) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            val pt = StrokePoint(
+                                (offset.x / size.width).coerceIn(0f, 1f),
+                                (offset.y / size.height).coerceIn(0f, 1f)
+                            )
+                            currentStroke = BurnInStroke(
+                                points = listOf(pt),
+                                sizeDp = brushSizeDp,
+                                opacity = brushOpacity,
+                                colorInt = burnColorInt,
+                                shape = brushShape,
+                                isEraser = isEraser
+                            )
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val pt = StrokePoint(
+                                (change.position.x / size.width).coerceIn(0f, 1f),
+                                (change.position.y / size.height).coerceIn(0f, 1f)
+                            )
+                            currentStroke = currentStroke?.copy(points = currentStroke!!.points + pt)
+                        },
+                        onDragEnd = {
+                            currentStroke?.let { finished ->
+                                val updated = strokes + finished
+                                strokes = updated
+                                redoStack = emptyList()
+                                PrankStateRepository.updateActiveEffect(liveEffect.copy(burnInStrokes = updated))
                             }
-                        )
-                    } else if (activeTab == 1) {
-                        detectTapGestures { offset ->
-                            if (defects.size >= 10) return@detectTapGestures
-                            val chosenColor = if (randomColor) {
-                                listOf(AndroidColor.BLACK, AndroidColor.WHITE, AndroidColor.RED, AndroidColor.GREEN, AndroidColor.BLUE).random()
-                            } else pixelColorInt
-                            defects = defects + PixelDefect(
-                                type = selectedDefectType,
-                                xPercent = (offset.x / size.width).coerceIn(0f, 1f),
-                                yPercent = (offset.y / size.height).coerceIn(0f, 1f),
-                                sizeDp = pixelSizeDp,
-                                colorInt = chosenColor,
-                                opacity = pixelOpacity,
-                                fullLength = lineFullLength,
-                                lengthPercent = if (lineFullLength) 1f else 0.5f,
-                                flickerEnabled = flickerOn,
-                                flickerSpeed = flickerSpeed,
-                                flickerPattern = flickerPattern,
-                                clusterSeed = Random.nextInt(1, 99999)
-                            )
+                            currentStroke = null
                         }
+                    )
+                } else if (activeTab == 1) {
+                    detectTapGestures { offset ->
+                        if (defects.size >= 10) return@detectTapGestures
+                        val chosenColor = if (randomColor) {
+                            listOf(AndroidColor.BLACK, AndroidColor.WHITE, AndroidColor.RED, AndroidColor.GREEN, AndroidColor.BLUE).random()
+                        } else pixelColorInt
+                        val updated = defects + PixelDefect(
+                            type = selectedDefectType,
+                            xPercent = (offset.x / size.width).coerceIn(0f, 1f),
+                            yPercent = (offset.y / size.height).coerceIn(0f, 1f),
+                            sizeDp = pixelSizeDp,
+                            colorInt = chosenColor,
+                            opacity = pixelOpacity,
+                            fullLength = lineFullLength,
+                            lengthPercent = if (lineFullLength) 1f else 0.5f,
+                            flickerEnabled = flickerOn,
+                            flickerSpeed = flickerSpeed,
+                            flickerPattern = flickerPattern,
+                            clusterSeed = Random.nextInt(1, 99999)
+                        )
+                        defects = updated
+                        PrankStateRepository.updateActiveEffect(liveEffect.copy(defects = updated))
                     }
                 }
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                IpsDefectRenderer.render(
-                    canvas = drawContext.canvas.nativeCanvas,
-                    width = size.width,
-                    height = size.height,
-                    effect = liveEffect,
-                    densityDpi = densityDpi,
-                    calibrationScale = PrankStateRepository.settings.value.calibrationScale,
-                    nowMs = System.currentTimeMillis()
-                )
             }
-
-            // Pemilih Warna Background Preview (Strict: #0A0A0A, #080808, #FFFFFF, #FF0000, #00FF00, #0000FF)
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(10.dp)
-                    .clip(CircleShape)
-                    .background(BgCard)
-                    .border(1.dp, SubtleBorder, CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val bgOptions = listOf(
-                    Color(0xFF0A0A0A), Color(0xFF080808), Color(0xFFFFFFFF),
-                    Color(0xFFFF0000), Color(0xFF00FF00), Color(0xFF0000FF)
-                )
-                bgOptions.forEach { bg ->
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(bg)
-                            .border(
-                                width = if (previewBgColor == bg) 2.5.dp else 1.dp,
-                                color = if (previewBgColor == bg) NeonGreen else SubtleBorder,
-                                shape = CircleShape
-                            )
-                            .clickable { previewBgColor = bg }
-                    )
-                }
-            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            IpsDefectRenderer.render(
+                canvas = drawContext.canvas.nativeCanvas,
+                width = size.width,
+                height = size.height,
+                effect = liveEffect,
+                densityDpi = densityDpi,
+                calibrationScale = PrankStateRepository.settings.value.calibrationScale,
+                nowMs = System.currentTimeMillis()
+            )
         }
 
-        // Mode Selector Pills
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Top Floating Bar (Back + Nama Efek Aktif + Undo/Redo/Clear + Toggle Panel)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("Burn-In Kuas", "Pixel (${defects.size}/10)", "Ghost Image").forEachIndexed { idx, label ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(if (activeTab == idx) NeonGreen else BgCard)
-                        .border(1.dp, if (activeTab == idx) NeonGreen else SubtleBorder, CircleShape)
-                        .clickable { activeTab = idx }
-                        .padding(vertical = 10.dp),
+                        .background(BgCard)
+                        .border(1.dp, SubtleBorder, CircleShape)
+                        .clickable(onClick = onBack),
                     contentAlignment = Alignment.Center
                 ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(BgCard)
+                        .border(1.dp, NeonGreen, CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
                     Text(
-                        text = label,
-                        color = if (activeTab == idx) BgMain else PureWhite,
+                        text = "$effectName • Auto-Saved",
+                        color = NeonGreen,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioIconBtn(Icons.AutoMirrored.Rounded.Undo) {
+                        if (activeTab == 0 && strokes.isNotEmpty()) {
+                            redoStack = redoStack + strokes.last()
+                            strokes = strokes.dropLast(1)
+                        } else if (activeTab == 1 && defects.isNotEmpty()) {
+                            defects = defects.dropLast(1)
+                        }
+                    }
+                    StudioIconBtn(Icons.AutoMirrored.Rounded.Redo) {
+                        if (activeTab == 0 && redoStack.isNotEmpty()) {
+                            strokes = strokes + redoStack.last()
+                            redoStack = redoStack.dropLast(1)
+                        }
+                    }
+                    StudioIconBtn(if (showControls) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility) {
+                        showControls = !showControls
+                    }
+                }
             }
-        }
-        // Panel Toolbar Playful
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(215.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = BgCard,
-            border = BorderStroke(1.dp, SubtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                when (activeTab) {
-                    0 -> { // Burn-In Kuas
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TogglePill("Kuas", !isEraser) { isEraser = false }
-                            TogglePill("Eraser", isEraser) { isEraser = true }
-                            TogglePill("Blur", brushShape == BrushShape.SOFT_ROUND) { brushShape = BrushShape.SOFT_ROUND }
-                            TogglePill("Tajam", brushShape == BrushShape.SHARP_SQUARE) { brushShape = BrushShape.SHARP_SQUARE }
-                        }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("Warna:", color = PureWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            listOf(
-                                "#0A0A0A" to AndroidColor.parseColor("#0A0A0A"),
-                                "#080808" to AndroidColor.parseColor("#080808"),
-                                "Putih Susu" to AndroidColor.WHITE
-                            ).forEach { (label, col) ->
-                                TogglePill(label, burnColorInt == col) { burnColorInt = col }
-                            }
-                        }
-
-                        PlayfulSlider("Ukuran Kuas: ${brushSizeDp.toInt()}px", brushSizeDp, 5f..200f) {
-                            brushSizeDp = it
-                        }
-                        PlayfulSlider("Opacity Burn-In: ${(brushOpacity * 100).toInt()}%", brushOpacity, 0.05f..0.60f) {
-                            brushOpacity = it
-                        }
-                    }
-
-                    1 -> { // Pixel Defect
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            DefectType.entries.forEach { type ->
-                                TogglePill(type.label, selectedDefectType == type) { selectedDefectType = type }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val colors = listOf(
-                                "Hitam" to AndroidColor.BLACK,
-                                "Putih" to AndroidColor.WHITE,
-                                "Merah" to AndroidColor.RED,
-                                "Hijau" to AndroidColor.GREEN,
-                                "Biru" to AndroidColor.BLUE
-                            )
-                            colors.forEach { (lbl, col) ->
-                                TogglePill(lbl, !randomColor && pixelColorInt == col) {
-                                    randomColor = false
-                                    pixelColorInt = col
-                                }
-                            }
-                            TogglePill("Acak", randomColor) { randomColor = true }
-                        }
-
-                        val isLine = selectedDefectType == DefectType.VERTICAL_LINE || selectedDefectType == DefectType.HORIZONTAL_LINE
-                        val maxSize = if (isLine) 5f else 10f
-                        if (pixelSizeDp > maxSize) pixelSizeDp = maxSize
-
-                        PlayfulSlider("Ukuran: ${pixelSizeDp.toInt()}px", pixelSizeDp, 1f..maxSize) { pixelSizeDp = it }
-                        PlayfulSlider("Opacity: ${(pixelOpacity * 100).toInt()}%", pixelOpacity, 0.1f..1.0f) { pixelOpacity = it }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (isLine) {
-                                TogglePill(if (lineFullLength) "Full Layar" else "Setengah", true) {
-                                    lineFullLength = !lineFullLength
-                                }
-                            }
-                            TogglePill("Flicker: ${if (flickerOn) "ON" else "OFF"}", flickerOn) {
-                                flickerOn = !flickerOn
-                            }
-                            if (flickerOn) {
-                                TogglePill(flickerSpeed.label, true) {
-                                    val next = (flickerSpeed.ordinal + 1) % FlickerSpeed.entries.size
-                                    flickerSpeed = FlickerSpeed.entries[next]
-                                }
-                                TogglePill(flickerPattern.label, true) {
-                                    flickerPattern = if (flickerPattern == FlickerPattern.RANDOM) FlickerPattern.REGULAR else FlickerPattern.RANDOM
-                                }
-                            }
-                        }
-                    }
-
-                    2 -> { // Ghost Image
-                        Text("Pilih Bayangan Ghost IPS:", color = PureWhite, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GhostTemplate.entries.forEach { tpl ->
-                                val active = ghostTemplates.contains(tpl)
-                                TogglePill(tpl.label, active) {
-                                    ghostTemplates = if (active) ghostTemplates - tpl else ghostTemplates + tpl
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TogglePill("Gelap #0A0A0A", ghostColorInt != AndroidColor.WHITE) {
-                                ghostColorInt = AndroidColor.parseColor("#0A0A0A")
-                            }
-                            TogglePill("Putih Susu", ghostColorInt == AndroidColor.WHITE) {
-                                ghostColorInt = AndroidColor.WHITE
-                            }
-                        }
-                        PlayfulSlider("Opacity Ghost: ${(ghostOpacity * 100).toInt()}%", ghostOpacity, 0.05f..0.60f) {
-                            ghostOpacity = it
-                        }
+            if (showControls) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(CircleShape)
+                        .background(BgCard)
+                        .border(1.dp, SubtleBorder, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val bgOptions = listOf(
+                        Color(0xFF0A0A0A), Color(0xFF080808), Color(0xFFFFFFFF),
+                        Color(0xFFFF0000), Color(0xFF00FF00), Color(0xFF0000FF)
+                    )
+                    bgOptions.forEach { bg ->
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .border(
+                                    width = if (previewBgColor == bg) 2.5.dp else 1.dp,
+                                    color = if (previewBgColor == bg) NeonGreen else SubtleBorder,
+                                    shape = CircleShape
+                                )
+                                .clickable { previewBgColor = bg }
+                        )
                     }
                 }
             }
         }
 
-        // Tombol Save & Apply
-        Button(
-            onClick = { onSaveAndApply(liveEffect) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = BgMain)
-        ) {
-            Text("Save & Apply Effect", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+        // Bottom Floating Toolbar (Bisa di-hide agar kanvas 100% bersih saat menggambar tepi layar)
+        if (showControls) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Kuas Burn-In", "Pixel (${defects.size}/10)", "Ghost", "Ganti Efek").forEachIndexed { idx, label ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (activeTab == idx) NeonGreen else BgCard)
+                                .border(1.dp, if (activeTab == idx) NeonGreen else SubtleBorder, CircleShape)
+                                .clickable { activeTab = idx }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (activeTab == idx) BgMain else PureWhite,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(175.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = BgCard,
+                    border = BorderStroke(1.dp, SubtleBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (activeTab) {
+                            0 -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TogglePill("Kuas", !isEraser) { isEraser = false }
+                                    TogglePill("Eraser", isEraser) { isEraser = true }
+                                    TogglePill("Blur", brushShape == BrushShape.SOFT_ROUND) { brushShape = BrushShape.SOFT_ROUND }
+                                    TogglePill("Tajam", brushShape == BrushShape.SHARP_SQUARE) { brushShape = BrushShape.SHARP_SQUARE }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        "#0A0A0A" to AndroidColor.parseColor("#0A0A0A"),
+                                        "#080808" to AndroidColor.parseColor("#080808"),
+                                        "Putih Susu" to AndroidColor.WHITE
+                                    ).forEach { (label, col) ->
+                                        TogglePill(label, burnColorInt == col) { burnColorInt = col }
+                                    }
+                                }
+                                PlayfulSlider("Ukuran Kuas: ${brushSizeDp.toInt()}px", brushSizeDp, 5f..200f) { brushSizeDp = it }
+                                PlayfulSlider("Opacity Burn-In: ${(brushOpacity * 100).toInt()}%", brushOpacity, 0.05f..0.60f) { brushOpacity = it }
+                            }
+
+                            1 -> {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    DefectType.entries.forEach { type ->
+                                        TogglePill(type.label, selectedDefectType == type) { selectedDefectType = type }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "Hitam" to AndroidColor.BLACK,
+                                        "Putih" to AndroidColor.WHITE,
+                                        "Merah" to AndroidColor.RED,
+                                        "Hijau" to AndroidColor.GREEN,
+                                        "Biru" to AndroidColor.BLUE
+                                    ).forEach { (lbl, col) ->
+                                        TogglePill(lbl, !randomColor && pixelColorInt == col) {
+                                            randomColor = false
+                                            pixelColorInt = col
+                                        }
+                                    }
+                                    TogglePill("Acak", randomColor) { randomColor = true }
+                                }
+                                val isLine = selectedDefectType == DefectType.VERTICAL_LINE || selectedDefectType == DefectType.HORIZONTAL_LINE
+                                val maxSize = if (isLine) 5f else 10f
+                                if (pixelSizeDp > maxSize) pixelSizeDp = maxSize
+                                PlayfulSlider("Ukuran: ${pixelSizeDp.toInt()}px", pixelSizeDp, 1f..maxSize) { pixelSizeDp = it }
+                                PlayfulSlider("Opacity: ${(pixelOpacity * 100).toInt()}%", pixelOpacity, 0.1f..1.0f) { pixelOpacity = it }
+                            }
+
+                            2 -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    GhostTemplate.entries.forEach { tpl ->
+                                        val active = ghostTemplates.contains(tpl)
+                                        TogglePill(tpl.label, active) {
+                                            ghostTemplates = if (active) ghostTemplates - tpl else ghostTemplates + tpl
+                                        }
+                                    }
+                                }
+                                PlayfulSlider("Opacity Ghost: ${(ghostOpacity * 100).toInt()}%", ghostOpacity, 0.05f..0.60f) { ghostOpacity = it }
+                            }
+
+                            3 -> {
+                                Text("Pindah & langsung edit (auto-save):", color = NeonGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PresetLibrary.defaultPresets.forEach { p ->
+                                        TogglePill(p.name, effectId == p.id) {
+                                            // Auto-save langsung saat ganti efek di studio
+                                            PrankStateRepository.selectPresetAndAutoSave(p)
+                                            effectId = p.id
+                                            effectName = p.name
+                                            defects = p.defects
+                                            strokes = p.burnInStrokes
+                                            redoStack = emptyList()
+                                            ghostTemplates = p.ghostTemplates
+                                            ghostOpacity = p.ghostOpacity
+                                            ghostColorInt = p.ghostColorInt
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { onSaveAndApply(liveEffect) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = BgMain)
+                ) {
+                    Text("Done & Use Effect", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
         }
     }
 }
 
-// ==========================================
-// 4. HALAMAN SETTINGS & DON'T KILL MY APP
-// ==========================================
 @Composable
 fun SettingsScreen(
     settings: PrankSettings,
@@ -847,7 +850,6 @@ fun SettingsScreen(
             Text("Settings & Trigger", color = PureWhite, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
         }
 
-        // Timer / Delayed Trigger
         SettingsCard("Delayed Trigger") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0 to "Langsung", 10 to "10 dtk", 30 to "30 dtk", 60 to "1 mnt").forEach { (sec, lbl) ->
@@ -858,7 +860,6 @@ fun SettingsScreen(
             }
         }
 
-        // Shake to Trigger
         SettingsCard("Shake to Trigger") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -874,7 +875,6 @@ fun SettingsScreen(
             }
         }
 
-        // Auto-Stop Darurat
         SettingsCard("Auto-Stop Otomatis") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5 to "5m", 10 to "10m", 15 to "15m", 30 to "30m", 0 to "Off").forEach { (min, lbl) ->
@@ -885,14 +885,12 @@ fun SettingsScreen(
             }
         }
 
-        // Kalibrasi DPI Manual
         SettingsCard("Kalibrasi DPI Manual (${String.format("%.1fx", settings.calibrationScale)})") {
             PlayfulSlider("Skala Pixel & Kuas", settings.calibrationScale, 0.5f..2.0f) {
                 onUpdateSettings(settings.copy(calibrationScale = it))
             }
         }
 
-        // Don't Kill My App
         SettingsCard("Don't Kill My App (Background)") {
             Button(
                 onClick = { requestIgnoreBatteryOpt(context) },
@@ -925,7 +923,6 @@ fun SettingsScreen(
             }
         }
 
-        // Info Shortcut Darurat
         SettingsCard("Shortcut Darurat Penyelamat") {
             Text(
                 text = "1. Quick Settings Tile: Tambahkan 'Stop Pixel Defect' di panel atas.\n" +
@@ -939,9 +936,6 @@ fun SettingsScreen(
     }
 }
 
-// ==========================================
-// KOMPONEN PENDUKUNG
-// ==========================================
 @Composable
 fun MiniPhoneMockup(effect: PrankEffectConfig, modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -950,10 +944,9 @@ fun MiniPhoneMockup(effect: PrankEffectConfig, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFF121826)) // Wallpaper layar mockup
+            .background(Color(0xFF121826))
             .border(2.dp, SubtleBorder, RoundedCornerShape(18.dp))
     ) {
-        // Ikon-ikon mini simulasi homescreen
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -983,7 +976,6 @@ fun MiniPhoneMockup(effect: PrankEffectConfig, modifier: Modifier = Modifier) {
             }
         }
 
-        // Live Render Efek Asli di atas mockup
         Canvas(modifier = Modifier.fillMaxSize()) {
             IpsDefectRenderer.render(
                 canvas = drawContext.canvas.nativeCanvas,
