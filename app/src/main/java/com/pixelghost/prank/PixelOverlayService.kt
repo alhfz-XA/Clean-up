@@ -44,7 +44,6 @@ class PixelOverlayService : Service(), SensorEventListener {
     private var isOverlayShown = false
     private var isListeningShake = false
 
-    // Penghitung tombol fisik darurat (Power 3x cepat / Volume 4x cepat)
     private val powerTimestamps = ArrayDeque<Long>()
     private val volumeTimestamps = ArrayDeque<Long>()
 
@@ -261,7 +260,7 @@ class PixelOverlayService : Service(), SensorEventListener {
             .build()
     }
 
-        override fun onDestroy() {
+    override fun onDestroy() {
         cancelTimers()
         unregisterShake()
         try {
@@ -301,7 +300,6 @@ class PixelOverlayService : Service(), SensorEventListener {
                 nowMs = System.currentTimeMillis(),
                 useCache = true
             )
-            // Hanya jadwalkan redraw jika ada efek yang berkedip
             if (IpsDefectRenderer.hasAnimatedDefects(effect)) {
                 val minInterval = effect.defects
                     .filter { it.flickerEnabled }
@@ -310,3 +308,4 @@ class PixelOverlayService : Service(), SensorEventListener {
             }
         }
     }
+}
