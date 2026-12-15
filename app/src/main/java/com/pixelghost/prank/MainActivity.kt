@@ -6,7 +6,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,6 +19,9 @@ import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
+
+    private val sensitivityHandler = Handler(Looper.getMainLooper())
+    private var lastDispatchedMoveMs = 0L
 
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -92,5 +98,19 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // Saat prank aktif, kurangi sensitivitas gerakan geser (throttle 24ms) tanpa memblokir klik/sentuhan
+        if (PrankStateRepository.isPrankActive.value && ev.actionMasked == MotionEvent.ACTION_MOVE) {
+            val now = System.currentTimeMillis()
+            if (now - lastDispatchedMoveMs < 24L) {
+                return true
+            }
+            lastDispatchedMoveMs = now
+            sensitivityHandler.postDelayed({ super.dispatchTouchEvent(ev) }, 12L)
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
     }
 }
