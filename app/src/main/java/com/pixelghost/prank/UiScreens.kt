@@ -1,5 +1,7 @@
 package com.pixelghost.prank
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -54,123 +56,124 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
-val BgMain = Color(0xFF0A0A0A)
-val BgCard = Color(0xFF080808)
-val NeonGreen = Color(0xFF4DFF7A)
-val PureWhite = Color(0xFFFFFFFF)
-val SubtleBorder = Color(0x26FFFFFF)
+        enum class CustomIconShape(val label: String) {
+            CIRCLE("Lingkaran"),
+            SQUIRCLE("Tumpul"),
+            SQUARE("Kotak"),
+            HEXAGON("Hexagon")
+        }
+
+private fun shapeForCustomIcon(shape: CustomIconShape): androidx.compose.ui.graphics.Shape {
+    return when (shape) {
+        CustomIconShape.CIRCLE -> CircleShape
+        CustomIconShape.SQUIRCLE -> RoundedCornerShape(18.dp)
+        CustomIconShape.SQUARE -> RoundedCornerShape(4.dp)
+        CustomIconShape.HEXAGON -> androidx.compose.foundation.shape.GenericShape { size, _ ->
+            val w = size.width
+            val h = size.height
+            moveTo(w * 0.5f, 0f)
+            lineTo(w, h * 0.25f)
+            lineTo(w, h * 0.75f)
+            lineTo(w * 0.5f, h)
+            lineTo(0f, h * 0.75f)
+            lineTo(0f, h * 0.25f)
+            close()
+        }
+    }
+}
 
 @Composable
-fun HomeScreen(
-    isActive: Boolean,
-    isWaiting: Boolean,
-    activeEffect: PrankEffectConfig,
-    onTogglePower: () -> Unit,
-    onOpenPresets: () -> Unit,
-    onOpenSettings: () -> Unit
+fun EditIconOrNameCard(
+    appName: String,
+    iconShape: CustomIconShape,
+    selectedPictureUri: Uri?,
+    onNameChange: (String) -> Unit,
+    onShapeChange: (CustomIconShape) -> Unit,
+    onPictureSelected: (Uri?) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgMain)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = PureWhite)) { append("Pixel ") }
-                    withStyle(SpanStyle(color = NeonGreen)) { append("Ghost") }
-                },
-                fontSize = 26.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
+    val pictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        onPictureSelected(uri)
+    }
 
+    val activeShape = shapeForCustomIcon(iconShape)
+
+    SettingsCard("Edit icon or name") {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(BgCard)
-                    .border(1.dp, SubtleBorder, CircleShape)
-                    .clickable(onClick = onOpenSettings),
+                    .size(72.dp)
+                    .clip(activeShape)
+                    .background(BgMain)
+                    .border(1.5.dp, NeonGreen, activeShape)
+                    .clickable { pictureLauncher.launch("image/*") },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = PureWhite)
-            }
-        }
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = BgCard,
-            border = BorderStroke(1.dp, if (isActive) NeonGreen else SubtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 32.dp, horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(if (isActive || isWaiting) NeonGreen else PureWhite)
-                    )
-                    Text(
-                        text = when {
-                            isActive -> "ACTIVE"
-                            isWaiting -> "WAITING TRIGGER"
-                            else -> "IDLE"
-                        },
-                        color = if (isActive || isWaiting) NeonGreen else PureWhite,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.sp
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(144.dp)
-                        .clip(CircleShape)
-                        .border(2.dp, if (isActive) NeonGreen else SubtleBorder, CircleShape)
-                        .padding(12.dp)
-                        .clip(CircleShape)
-                        .background(if (isActive) NeonGreen else BgMain)
-                        .border(1.5.dp, if (isActive) NeonGreen else SubtleBorder, CircleShape)
-                        .clickable(onClick = onTogglePower),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PowerSettingsNew,
-                        contentDescription = "Power",
-                        tint = if (isActive) BgMain else PureWhite,
-                        modifier = Modifier.size(56.dp)
-                    )
-                }
-
-                Text(
-                    text = if (isActive) "Stop" else "Start",
-                    color = PureWhite,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
+                Icon(
+                    imageVector = if (selectedPictureUri != null) Icons.Rounded.Image else Icons.Rounded.Visibility,
+                    contentDescription = null,
+                    tint = NeonGreen,
+                    modifier = Modifier.size(32.dp)
                 )
             }
+
+            OutlinedTextField(
+                value = appName,
+                onValueChange = onNameChange,
+                singleLine = true,
+                label = { Text("Nama tampilan", color = PureWhite, fontSize = 12.sp) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = PureWhite,
+                    unfocusedTextColor = PureWhite,
+                    focusedBorderColor = NeonGreen,
+                    unfocusedBorderColor = SubtleBorder
+                )
+            )
         }
 
-        Surface(
+        Text("IconShape", color = PureWhite, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(NeonGreen)
+                    .clickable { pictureLauncher.launch("image/*") }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text("Picture", color = BgMain, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            }
+
+            CustomIconShape.entries.forEach { shapeOption ->
+                TogglePill(
+                    label = shapeOption.label,
+                    selected = iconShape == shapeOption
+                ) {
+                    onShapeChange(shapeOption)
+                }
+            }
+        }
+
+        if (selectedPictureUri != null) {
+            Text(
+                text = "Picture: ${selectedPictureUri.lastPathSegment ?: selectedPictureUri}",
+                color = NeonGreen,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+                Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
             color = BgCard,
@@ -232,6 +235,110 @@ fun HomeScreen(
         Spacer(modifier = Modifier.weight(1f))
     }
 }
+
+@Composable
+fun PresetsScreen(
+    currentEffect: PrankEffectConfig,
+    onBack: () -> Unit,
+    onOpenStudio: () -> Unit,
+    onApplyPreset: (PrankEffectConfig) -> Unit
+) {
+    val customPresets by PrankStateRepository.customPresets.collectAsState()
+    val allPresets = remember(customPresets) { customPresets + PresetLibrary.defaultPresets }
+    var selected by remember(currentEffect.id) { mutableStateOf(currentEffect) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgMain)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(BgCard)
+                        .border(1.dp, SubtleBorder, CircleShape)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = PureWhite)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(BgCard)
+                        .border(1.dp, SubtleBorder, CircleShape)
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Text("Select Effect", color = PureWhite, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = BgCard,
+                border = BorderStroke(1.dp, SubtleBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(BgMain)
+                                .border(1.dp, NeonGreen, RoundedCornerShape(16.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Brush, contentDescription = null, tint = NeonGreen)
+                        }
+                        Column {
+                            Text("Effects Studio", color = PureWhite, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            Text("Custom brush, save preset & full screen", color = PureWhite, fontSize = 12.sp)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(NeonGreen)
+                            .clickable {
+                                PrankStateRepository.selectPresetAndAutoSave(selected)
+                                onOpenStudio()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text("Customize", color = BgMain, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    }
+                }
+            }
+
+            Text("Presets", color = PureWhite, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+
 
 @Composable
 fun PresetsScreen(
