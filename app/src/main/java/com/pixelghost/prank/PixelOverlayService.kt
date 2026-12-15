@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.hardware.Sensor
@@ -20,71 +19,55 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.provider.Settings
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import kotlin.math.sqrt
 
 class PixelOverlayService : Service(), SensorEventListener {
 
     companion object {
-        const val ACTION_START = "com.pixelghost.prank.ACTION_START"
         const val ACTION_STOP = "com.pixelghost.prank.ACTION_STOP"
-        const val ACTION_REFRESH = "com.pixelghost.prank.ACTION_REFRESH"
         private const val CHANNEL_ID = "pixelghost_overlay_channel"
-        private const val NOTIF_ID = 9001
-
-        fun startPrank(context: Context) {
-            val intent = Intent(context, PixelOverlayService::class.java).apply { action = ACTION_START }
-            ContextCompat.startForegroundService(context, intent)
-        }
-
-        fun stopPrank(context: Context) {
-            val intent = Intent(context, PixelOverlayService::class.java).apply { action = ACTION_STOP }
-            context.startService(intent)
-        }
+        private const val NOTIF_ID = 1001
     }
 
-    private lateinit var windowManager: WindowManager
-    private var overlayView: OverlayCanvasView? = null
-    private val handler = Handler(Looper.getMainLooper())
+    private var windowManager: WindowManager? = null
+    private var overlayView: DefectOverlayView? = null
     private var sensorManager: SensorManager? = null
+    private var accelerometer: Sensor? = null
 
-    private var powerPressTimestamps = mutableListOf<Long>()
-    private var volumePressTimestamps = mutableListOf<Long>()
+    private val handler = Handler(Looper.getMainLooper())
+    private var delayRunnable: Runnable? = null
+    private var autoStopRunnable: Runnable? = null
 
-    private val autoStopRunnable = Runnable {
-        emergencyStop()
-    }
+    private var isOverlayShown = false
+    private var isListeningShake = false
 
-    private val delayedStartRunnable = Runnable {
-        showOverlayNow()
-    }
+    // Penghitung tombol fisik darurat (Power 3x cepat / Volume 4x cepat)
+    private val powerTimestamps = ArrayDeque<Long>()
+    private val volumeTimestamps = ArrayDeque<Long>()
 
-    private val hardwareShortcutReceiver = object : BroadcastReceiver() {
+    private val emergencyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val now = System.currentTimeMillis()
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON -> {
-                    powerPressTimestamps.add(now)
-                    powerPressTimestamps.removeAll { now - it > 2200L }
-                    if (powerPressTimestamps.size >= 3) {
-                        powerPressTimestamps.clear()
-                        emergencyStop()
+                    powerTimestamps.addLast(now)
+                    while (powerTimestamps.isNotEmpty() && now - powerTimestamps.first() > 2500L) {
+                        powerTimestamps.removeFirst()
+                    }
+                    if (powerTimestamps.size >= 3) {
+                        stopSelf()
                     }
                 }
                 "android.media.VOLUME_CHANGED_ACTION" -> {
-                    volumePressTimestamps.add(now)
-                    volumePressTimestamps.removeAll { now - it > 1800L }
-                    if (volumePressTimestamps.size >= 4) {
-                        volumePressTimestamps.clear()
-                        emergencyStop()
+                    volumeTimestamps.addLast(now)
+                    while (volumeTimestamps.isNotEmpty() && now - volumeTimestamps.first() > 2000L) {
+                        volumeTimestamps.removeFirst()
+                    }
+                    if (volumeTimestamps.size >= 4) {
+                        stopSelf()
                     }
                 }
             }
@@ -95,6 +78,8 @@ class PixelOverlayService : Service(), SensorEventListener {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
         createNotificationChannel()
 
         val filter = IntentFilter().apply {
@@ -102,218 +87,219 @@ class PixelOverlayService : Service(), SensorEventListener {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction("android.media.VOLUME_CHANGED_ACTION")
         }
-        ContextCompat.registerReceiver(this, hardwareShortcutReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(emergencyReceiver, filter, RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(emergencyReceiver, filter)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                emergencyStop()
-                return START_NOT_STICKY
-            }
-            ACTION_REFRESH -> {
-                overlayView?.invalidate()
-                return START_STICKY
-            }
-            ACTION_START, null -> {
-                if (!Settings.canDrawOverlays(this)) {
-                    Toast.makeText(this, "Aktifkan izin Overlay dulu", Toast.LENGTH_SHORT).show()
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                startForegroundWithNotif()
-                scheduleOrShow()
-            }
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
         }
+
+        startForeground(NOTIF_ID, buildNotification())
+        setupTriggerOrShow()
         return START_STICKY
     }
 
-    private fun startForegroundWithNotif() {
-        val stopIntent = Intent(this, PixelOverlayService::class.java).apply { action = ACTION_STOP }
-        val stopPending = PendingIntent.getService(
-            this, 0, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val openIntent = Intent(this, MainActivity::class.java)
-        val openPending = PendingIntent.getActivity(
-            this, 1, openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notif: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("PixelGhost Prank Aktif")
-            .setContentText("Tekan STOP untuk mematikan overlay seketika")
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(openPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "  STOP PRANK  ", stopPending)
-            .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, notif)
-        }
-    }
-
-    private fun scheduleOrShow() {
-        val settings = PrankStateRepository.settings.value
-        handler.removeCallbacks(delayedStartRunnable)
+    private fun setupTriggerOrShow() {
+        cancelTimers()
         unregisterShake()
 
+        val settings = PrankStateRepository.settings.value
+
         if (settings.shakeToTrigger) {
+            PrankStateRepository.setOverlayActive(false)
             PrankStateRepository.setWaitingTrigger(true)
-            val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-            if (accel != null) {
-                sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
-                Toast.makeText(this, "Goyang HP untuk memunculkan cacat layar", Toast.LENGTH_SHORT).show()
-            }
+            registerShake()
         } else if (settings.delaySeconds > 0) {
+            PrankStateRepository.setOverlayActive(false)
             PrankStateRepository.setWaitingTrigger(true)
-            Toast.makeText(this, "Cacat muncul dalam ${settings.delaySeconds} detik", Toast.LENGTH_SHORT).show()
-            handler.postDelayed(delayedStartRunnable, settings.delaySeconds * 1000L)
+            val runnable = Runnable {
+                showOverlayNow()
+            }
+            delayRunnable = runnable
+            handler.postDelayed(runnable, settings.delaySeconds * 1000L)
         } else {
             showOverlayNow()
         }
     }
 
     private fun showOverlayNow() {
-        if (overlayView != null) return
-        PrankStateRepository.setWaitingTrigger(false)
-        PrankStateRepository.setPrankActive(true)
+        if (isOverlayShown) return
         unregisterShake()
+        PrankStateRepository.setWaitingTrigger(false)
+        PrankStateRepository.setOverlayActive(true)
 
-        val view = OverlayCanvasView(this)
-        // Touchscreen tetap berfungsi normal (FLAG_NOT_TOUCHABLE) agar layar bisa ditekan/di-scroll
+        val view = DefectOverlayView(this)
+        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            layoutType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
 
-        overlayView = view
-        windowManager.addView(view, params)
-        vibrateBrief()
+        try {
+            windowManager?.addView(view, params)
+            overlayView = view
+            isOverlayShown = true
+        } catch (_: Exception) {
+            stopSelf()
+            return
+        }
 
         val autoStopMin = PrankStateRepository.settings.value.autoStopMinutes
-        handler.removeCallbacks(autoStopRunnable)
         if (autoStopMin > 0) {
-            handler.postDelayed(autoStopRunnable, autoStopMin * 60_000L)
+            val stopRun = Runnable { stopSelf() }
+            autoStopRunnable = stopRun
+            handler.postDelayed(stopRun, autoStopMin * 60_000L)
         }
     }
 
-    private fun emergencyStop() {
-        handler.removeCallbacks(delayedStartRunnable)
-        handler.removeCallbacks(autoStopRunnable)
-        unregisterShake()
-
-        overlayView?.let {
-            it.stopAnimation()
-            runCatching { windowManager.removeViewImmediate(it) }
+    private fun registerShake() {
+        val sensor = accelerometer ?: return
+        if (!isListeningShake) {
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)
+            isListeningShake = true
         }
-        overlayView = null
-        PrankStateRepository.setPrankActive(false)
-        Toast.makeText(applicationContext, "Prank Dimatikan", Toast.LENGTH_SHORT).show()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    private fun vibrateBrief() {
-        val vib = getSystemService(VIBRATOR_SERVICE) as? Vibrator ?: return
-        vib.vibrate(VibrationEffect.createOneShot(45L, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 
     private fun unregisterShake() {
-        sensorManager?.unregisterListener(this)
+        if (isListeningShake) {
+            sensorManager?.unregisterListener(this)
+            isListeningShake = false
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (event == null || overlayView != null) return
+        if (event?.sensor?.type != Sensor.TYPE_ACCELEROMETER) return
         val x = event.values[0]
         val y = event.values[1]
         val z = event.values[2]
-        val gForce = sqrt(x * x + y * y + z * z) / SensorManager.GRAVITY_EARTH
-        if (gForce > 2.3f) {
-            showOverlayNow()
+        val gForce = sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH
+        if (gForce > 2.3) {
+            val delaySec = PrankStateRepository.settings.value.delaySeconds
+            unregisterShake()
+            if (delaySec > 0) {
+                val runnable = Runnable { showOverlayNow() }
+                delayRunnable = runnable
+                handler.postDelayed(runnable, delaySec * 1000L)
+            } else {
+                showOverlayNow()
+            }
         }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun cancelTimers() {
+        delayRunnable?.let { handler.removeCallbacks(it) }
+        autoStopRunnable?.let { handler.removeCallbacks(it) }
+        delayRunnable = null
+        autoStopRunnable = null
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "PixelGhost Overlay Service",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Menjaga simulasi cacat layar tetap aktif"
+            }
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val stopIntent = Intent(this, PixelOverlayService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            0,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val openAppIntent = Intent(this, MainActivity::class.java)
+        val openPending = PendingIntent.getActivity(
+            this,
+            1,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("PixelGhost Prank Aktif")
+            .setContentText("Tekan STOP PRANK untuk mengembalikan layar")
+            .setOngoing(true)
+            .setContentIntent(openPending)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "STOP PRANK", stopPending)
+            .build()
+    }
 
     override fun onDestroy() {
-        super.onDestroy()
-        runCatching { unregisterReceiver(hardwareShortcutReceiver) }
+        cancelTimers()
         unregisterShake()
-        overlayView?.let {
-            it.stopAnimation()
-            runCatching { windowManager.removeViewImmediate(it) }
+        try {
+            unregisterReceiver(emergencyReceiver)
+        } catch (_: Exception) {
+        }
+        overlayView?.let { view ->
+            try {
+                windowManager?.removeView(view)
+            } catch (_: Exception) {
+            }
         }
         overlayView = null
-        PrankStateRepository.setPrankActive(false)
+        isOverlayShown = false
+        PrankStateRepository.setOverlayActive(false)
+        PrankStateRepository.setWaitingTrigger(false)
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun createNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "PixelGhost Overlay Service",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Notifikasi darurat untuk mematikan PixelGhost Prank"
-        }
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(channel)
-    }
-
-    private inner class OverlayCanvasView(context: Context) : View(context) {
-        private val animHandler = Handler(Looper.getMainLooper())
-        private var running = true
-
-        private val ticker = object : Runnable {
-            override fun run() {
-                if (!running) return
-                val hasFlicker = PrankStateRepository.activeEffect.value.defects.any { it.flickerEnabled }
-                if (hasFlicker) invalidate()
-                animHandler.postDelayed(this, 60L)
-            }
-        }
-
-        init {
-            setLayerType(LAYER_TYPE_SOFTWARE, null)
-            animHandler.post(ticker)
-        }
-
-        fun stopAnimation() {
-            running = false
-            animHandler.removeCallbacks(ticker)
-        }
+    private inner class DefectOverlayView(context: Context) : View(context) {
+        private val densityDpi = context.resources.displayMetrics.densityDpi
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val dm = resources.displayMetrics
+            val effect = PrankStateRepository.activeEffect.value
+            val scale = PrankStateRepository.settings.value.calibrationScale
             IpsDefectRenderer.render(
                 canvas = canvas,
                 width = width.toFloat(),
                 height = height.toFloat(),
-                effect = PrankStateRepository.activeEffect.value,
-                densityDpi = dm.densityDpi,
-                calibrationScale = PrankStateRepository.settings.value.calibrationScale,
+                effect = effect,
+                densityDpi = densityDpi,
+                calibrationScale = scale,
                 nowMs = System.currentTimeMillis()
             )
+            postInvalidateDelayed(80L)
         }
     }
 }
