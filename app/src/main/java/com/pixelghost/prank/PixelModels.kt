@@ -71,7 +71,8 @@ data class PrankEffectConfig(
     val burnInStrokes: List<BurnInStroke> = emptyList(),
     val ghostTemplates: Set<GhostTemplate> = emptySet(),
     val ghostOpacity: Float = 0.22f,
-    val ghostColorInt: Int = Color.parseColor("#0A0A0A")
+    val ghostColorInt: Int = Color.parseColor("#0A0A0A"),
+    val isCustom: Boolean = false
 )
 
 data class PrankSettings(
@@ -205,6 +206,9 @@ object PrankStateRepository {
     private val _isWaitingTrigger = MutableStateFlow(false)
     val isWaitingTrigger: StateFlow<Boolean> = _isWaitingTrigger.asStateFlow()
 
+    private val _customPresets = MutableStateFlow<List<PrankEffectConfig>>(emptyList())
+    val customPresets: StateFlow<List<PrankEffectConfig>> = _customPresets.asStateFlow()
+
     private val _activeEffect = MutableStateFlow(PresetLibrary.defaultPresets[1])
     val activeEffect: StateFlow<PrankEffectConfig> = _activeEffect.asStateFlow()
 
@@ -222,15 +226,34 @@ object PrankStateRepository {
 
     fun updateActiveEffect(effect: PrankEffectConfig) {
         _activeEffect.value = effect
+        if (effect.isCustom) {
+            _customPresets.value = _customPresets.value.map {
+                if (it.id == effect.id) effect else it
+            }
+        }
     }
 
-    // Auto-save instan saat ganti preset atau mengedit langsung
     fun selectPresetAndAutoSave(preset: PrankEffectConfig) {
         _activeEffect.value = preset.copy(
             defects = preset.defects.map { it.copy(id = UUID.randomUUID().toString()) },
             burnInStrokes = preset.burnInStrokes.toList(),
             ghostTemplates = preset.ghostTemplates.toSet()
         )
+    }
+
+    fun saveAsNewPreset(name: String, source: PrankEffectConfig): PrankEffectConfig {
+        val cleanName = name.trim().ifEmpty { "Preset Kustom ${_customPresets.value.size + 1}" }
+        val newPreset = source.copy(
+            id = "custom_${UUID.randomUUID()}",
+            name = cleanName,
+            defects = source.defects.map { it.copy(id = UUID.randomUUID().toString()) },
+            burnInStrokes = source.burnInStrokes.toList(),
+            ghostTemplates = source.ghostTemplates.toSet(),
+            isCustom = true
+        )
+        _customPresets.value = listOf(newPreset) + _customPresets.value
+        _activeEffect.value = newPreset
+        return newPreset
     }
 
     fun updateSettings(settings: PrankSettings) {
