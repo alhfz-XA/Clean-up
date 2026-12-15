@@ -283,24 +283,24 @@ class PixelOverlayService : Service(), SensorEventListener {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private inner class DefectOverlayView(context: Context) : View(context) {
-        private val densityDpi = context.resources.displayMetrics.densityDpi
-
+        private inner class DefectOverlayView(context: Context) : View(context) {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val effect = PrankStateRepository.activeEffect.value
-            val scale = PrankStateRepository.settings.value.calibrationScale
+            val settings = PrankStateRepository.settings.value
+
             IpsDefectRenderer.render(
                 canvas = canvas,
                 width = width.toFloat(),
                 height = height.toFloat(),
                 effect = effect,
-                densityDpi = densityDpi,
-                calibrationScale = scale,
+                densityDpi = resources.displayMetrics.densityDpi,
+                calibrationScale = settings.calibrationScale,
                 nowMs = System.currentTimeMillis(),
                 useCache = true
             )
-                        if (IpsDefectRenderer.hasAnimatedDefects(effect)) {
+
+            if (IpsDefectRenderer.hasAnimatedDefects(effect)) {
                 val minInterval = effect.defects
                     .map { it.effectiveBlinkIntervalMs() }
                     .filter { it > 0L }
@@ -309,3 +309,4 @@ class PixelOverlayService : Service(), SensorEventListener {
             }
         }
     }
+}
