@@ -3,6 +3,7 @@ package com.pixelghost.prank
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -13,7 +14,6 @@ import kotlin.random.Random
 
 object IpsDefectRenderer {
 
-    // Reusable objects agar tidak memicu Garbage Collection di onDraw
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
@@ -27,14 +27,13 @@ object IpsDefectRenderer {
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val reusablePath = Path()
     private val reusableRect = RectF()
-    private val clearXfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+    private val dstOutXfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
 
-    // Cache untuk overlay full-screen agar layer berat tidak dihitung ulang tiap frame
     private var cachedBitmap: Bitmap? = null
     private var cachedKey: String = ""
 
     fun hasAnimatedDefects(effect: PrankEffectConfig): Boolean {
-        return effect.defects.any { it.flickerEnabled }
+        return effect.defects.any { it.effectiveBlinkIntervalMs() > 0L }
     }
 
     fun clearCache() {
@@ -113,9 +112,14 @@ object IpsDefectRenderer {
                 }
 
                 if (stroke.isEraser) {
-                    strokePaint.xfermode = clearXfermode
-                    strokePaint.maskFilter = null
-                    strokePaint.alpha = 255
+                    strokePaint.xfermode = dstOutXfermode
+                    strokePaint.color = AndroidColor.BLACK
+                    strokePaint.alpha = (stroke.opacity.coerceIn(0.01f, 1f) * 255f).toInt()
+                    strokePaint.maskFilter = if (stroke.shape == BrushShape.SOFT_ROUND) {
+                        BlurMaskFilter(max(2f, strokeWidthPx * 0.35f), BlurMaskFilter.Blur.NORMAL)
+                    } else {
+                        null
+                    }
                 } else {
                     strokePaint.xfermode = null
                     strokePaint.color = stroke.colorInt
@@ -148,7 +152,6 @@ object IpsDefectRenderer {
             }
         }
 
-        // Gambar defect yang statis (tidak berkedip) ke dalam cache
         renderDefects(canvas, width, height, effect.defects, scale, 0L, onlyStatic = true)
     }
 
@@ -165,24 +168,33 @@ object IpsDefectRenderer {
         if (defects.isEmpty()) return
 
         for (defect in defects) {
-            if (onlyStatic && defect.flickerEnabled) continue
-            if (onlyFlickering && !defect.flickerEnabled) continue
-            if (defect.flickerEnabled && !isDefectVisibleNow(defect, nowMs)) continue
+            val intervalMs = defect.effectiveBlinkIntervalMs()
+            val isAnimated = intervalMs > 0L
+            if (onlyStatic && isAnimated) continue
+            if (onlyFlickering && !isAnimated) continue
+            if (isAnimated && !isDefectVisibleNow(defect, intervalMs, nowMs)) continue
 
             val cx = defect.xPercent * width
             val cy = defect.yPercent * height
-            val sizePx = max(1.5f, defect.sizeDp * scale)
-
-            defectPaint.color = defect.colorInt
-            defectPaint.alpha = (defect.opacity.coerceIn(0f, 1f) * 255f).toInt()
+            val sizePx = max(2f, defect.sizeDp * scale)
+            val alphaInt = (defect.opacity.coerceIn(0f, 1f) * 255f).toInt()
+            val useRgb = defect.isRgbSubpixel && defect.supportsRgbMode()
 
             when (defect.type) {
                 DefectType.DEAD_PIXEL, DefectType.STUCK_PIXEL -> {
-                    val half = sizePx / 2f
-                    canvas.drawRect(cx - half, cy - half, cx + half, cy + half, defectPaint)
+                    if (useRgb) {
+                        drawRgbSubpixelBlock(canvas, cx, cy, sizePx, alphaInt)
+                    } else {
+                        defectPaint.color = defect.colorInt
+                        defectPaint.alpha = alphaInt
+                        val half = sizePx / 2f
+                        canvas.drawRect(cx - half, cy - half, cx + half, cy + half, defectPaint)
+                    }
                 }
 
                 DefectType.VERTICAL_LINE -> {
+                    defectPaint.color = defect.colorInt
+                    defectPaint.alpha = alphaInt
                     val halfW = max(1f, sizePx / 2f)
                     val lineH = if (defect.fullLength) height else height * defect.lengthPercent
                     val top = if (defect.fullLength) 0f else (cy - lineH / 2f).coerceIn(0f, height)
@@ -191,6 +203,8 @@ object IpsDefectRenderer {
                 }
 
                 DefectType.HORIZONTAL_LINE -> {
+                    defectPaint.color = defect.colorInt
+                    defectPaint.alpha = alphaInt
                     val halfH = max(1f, sizePx / 2f)
                     val lineW = if (defect.fullLength) width else width * defect.lengthPercent
                     val left = if (defect.fullLength) 0f else (cx - lineW / 2f).coerceIn(0f, width)
@@ -204,17 +218,48 @@ object IpsDefectRenderer {
                     for (i in 0 until 18) {
                         val dx = (rng.nextFloat() - 0.5f) * 2f * spread
                         val dy = (rng.nextFloat() - 0.5f) * 2f * spread
-                        val dotSize = max(1.5f, sizePx * (0.35f + rng.nextFloat() * 0.65f))
-                        canvas.drawRect(cx + dx, cy + dy, cx + dx + dotSize, cy + dy + dotSize, defectPaint)
+                        val dotSize = max(2f, sizePx * (0.35f + rng.nextFloat() * 0.65f))
+                        if (useRgb) {
+                            drawRgbSubpixelBlock(canvas, cx + dx, cy + dy, dotSize, alphaInt)
+                        } else {
+                            defectPaint.color = defect.colorInt
+                            defectPaint.alpha = alphaInt
+                            canvas.drawRect(cx + dx, cy + dy, cx + dx + dotSize, cy + dy + dotSize, defectPaint)
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun isDefectVisibleNow(defect: PixelDefect, nowMs: Long): Boolean {
-        if (!defect.flickerEnabled) return true
-        val bucket = nowMs / defect.flickerSpeed.intervalMs
+    private fun drawRgbSubpixelBlock(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        sizePx: Float,
+        alphaInt: Int
+    ) {
+        val half = sizePx / 2f
+        val left = cx - half
+        val top = cy - half
+        val bottom = cy + half
+        val subW = sizePx / 3f
+
+        defectPaint.color = AndroidColor.RED
+        defectPaint.alpha = alphaInt
+        canvas.drawRect(left, top, left + subW, bottom, defectPaint)
+
+        defectPaint.color = AndroidColor.GREEN
+        defectPaint.alpha = alphaInt
+        canvas.drawRect(left + subW, top, left + subW * 2f, bottom, defectPaint)
+
+        defectPaint.color = AndroidColor.BLUE
+        defectPaint.alpha = alphaInt
+        canvas.drawRect(left + subW * 2f, top, left + sizePx, bottom, defectPaint)
+    }
+
+    private fun isDefectVisibleNow(defect: PixelDefect, intervalMs: Long, nowMs: Long): Boolean {
+        val bucket = nowMs / intervalMs
         return when (defect.flickerPattern) {
             FlickerPattern.REGULAR -> (bucket % 2L) == 0L
             FlickerPattern.RANDOM -> Random(bucket + defect.clusterSeed).nextFloat() > 0.35f
